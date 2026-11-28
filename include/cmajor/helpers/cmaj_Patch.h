@@ -821,10 +821,10 @@ struct Patch::PatchWorker  : public PatchView
                               {}, true);
         };
 
-        sendMessageCallback = [this, setError = setErrorCallback] (const std::string& msg)
+        sendMessageCallback = [this, reportError = getAsyncErrorReporter()] (const std::string& msg)
         {
             if (context)
-                context->sendMessage (msg, [setError] (const std::string& error) { setError (error); });
+                context->sendMessage (msg, reportError);
         };
 
         choc::messageloop::postMessage ([f = initCallback] { f(); });
@@ -851,23 +851,38 @@ struct Patch::PatchWorker  : public PatchView
 
         if (context)
             context->initialise ([this] (const choc::value::ValueView& msg) { patch.handleClientMessage (*this, msg); },
-                                 [f = setErrorCallback] (const std::string& error) { f (error); });
+                                 getAsyncErrorReporter());
+
+        std::vector<std::function<void()>> queuedRequests;
 
         {
             std::unique_lock<std::mutex> l (m);
-
-            for (size_t i = 0; i < queuedSendMessageRequests.size(); i++)
-                queuedSendMessageRequests[i]();
-
-            queuedSendMessageRequests.clear();
+            queuedRequests.swap (queuedSendMessageRequests);
             patchWorkerInitialised = true;
         }
+
+        // These must be delivered without holding the lock, because the worker can reply
+        // synchronously, which sends a message back to it via postMessage(). Any messages
+        // posted from now on go via the message loop, so still arrive after these ones.
+        for (auto& request : queuedRequests)
+            request();
     }
 
 private:
     std::atomic<bool> patchWorkerInitialised = false;
     std::mutex m;
     std::vector<std::function<void()>> queuedSendMessageRequests;
+
+    /// Reporting an error unloads the patch, which deletes this worker and its context.
+    /// A context can report an error synchronously, while it's still running code (e.g.
+    /// a QuickJS worker which throws), so the report has to be made asynchronously.
+    std::function<void(const std::string&)> getAsyncErrorReporter() const
+    {
+        return [f = setErrorCallback] (const std::string& error)
+        {
+            choc::messageloop::postMessage ([f, error] { f (error); });
+        };
+    }
 
     void postMessage (std::function<void()>&& f)
     {
@@ -901,20 +916,24 @@ struct Patch::SourceTransformer
 
         setErrorCallback = [this, &p] (const std::string& error)
         {
+            // The build which is waiting for a response must be released first, because
+            // setErrorStatus() unloads the patch, which waits for that build to finish
+            {
+                std::unique_lock<std::mutex> l (m);
+                responseMessage = choc::value::Value();
+                translatorError = true;
+                cv.notify_all();
+            }
+
             p.setErrorStatus ("Error in source transformer script: " + error,
                               p.getManifest() != nullptr ? p.getManifest()->sourceTransformer : std::string(),
                               {}, true);
-
-            std::unique_lock<std::mutex> l (m);
-            responseMessage = choc::value::Value();
-            translatorError = true;
-            cv.notify_all();
         };
 
-        sendMessageCallback = [this, setError = setErrorCallback] (const std::string& msg)
+        sendMessageCallback = [this, reportError = getAsyncErrorReporter()] (const std::string& msg)
         {
             if (context)
-                context->sendMessage (msg, [setError] (const std::string& error) { setError (error); });
+                context->sendMessage (msg, reportError);
         };
 
         choc::messageloop::postMessage ([f = initCallback] { f(); });
@@ -934,9 +953,12 @@ struct Patch::SourceTransformer
         {
             std::unique_lock<std::mutex> lock (m);
 
-            if (responseMessage.isVoid())
+            // The transformer sends a first message (or reports an error) when it has started
+            if (! cv.wait_for (lock, std::chrono::duration<double> (timeout),
+                               [this] { return ! responseMessage.isVoid() || translatorError; }))
             {
-                cv.wait (lock);
+                reportError (errors, filename, "Timeout out waiting for SourceTransformer to start");
+                return {};
             }
 
             translatorReady = true;
@@ -962,9 +984,13 @@ struct Patch::SourceTransformer
         {
             if (cv.wait_for (lock, std::chrono::seconds (1)) == std::cv_status::no_timeout)
             {
+                if (translatorError)
+                    return {};
+
                 if (responseMessage.isObject())
                 {
-                    auto responseId = responseMessage["message"]["requestId"].isInt64() ? responseMessage["message"]["requestId"].getInt64() : 0;
+                    // (a number can arrive as any numeric type, e.g. an int32 from QuickJS)
+                    auto responseId = responseMessage["message"]["requestId"].getWithDefault<int64_t> (0);
 
                     if (responseId != requestId)
                     {
@@ -977,8 +1003,8 @@ struct Patch::SourceTransformer
 
                     if (responseMessage["type"].toString() == "transformError")
                     {
-                        auto line = static_cast<size_t> (responseMessage["message"]["line"].getInt64());
-                        auto col  = static_cast<size_t> (responseMessage["message"]["column"].getInt64());
+                        auto line = static_cast<size_t> (responseMessage["message"]["line"].getWithDefault<int64_t> (0));
+                        auto col  = static_cast<size_t> (responseMessage["message"]["column"].getWithDefault<int64_t> (0));
 
                         cmaj::FullCodeLocation location { filename, {}, { line, col }};
 
@@ -1023,11 +1049,20 @@ struct Patch::SourceTransformer
         context = patch.createContextForPatchWorker ("sourceTransformer");
 
         if (context)
-            context->initialise ([this] (const choc::value::ValueView& msg)         { receivedMessage (msg); },
-                                 [f = setErrorCallback] (const std::string& error)  { f (error); });
+            context->initialise ([this] (const choc::value::ValueView& msg) { receivedMessage (msg); },
+                                 getAsyncErrorReporter());
     }
 
 private:
+    /// See PatchWorker::getAsyncErrorReporter()
+    std::function<void(const std::string&)> getAsyncErrorReporter() const
+    {
+        return [f = setErrorCallback] (const std::string& error)
+        {
+            choc::messageloop::postMessage ([f, error] { f (error); });
+        };
+    }
+
     Patch& patch;
     std::unique_ptr<WorkerContext> context;
     std::condition_variable cv;

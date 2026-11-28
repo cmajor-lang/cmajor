@@ -68,7 +68,7 @@ inline void enableQuickJSPatchWorker (Patch& p)
                                     return choc::value::Value (*content);
 
                                 return choc::value::createArray (static_cast<uint32_t> (content->length()),
-                                                                [&] (uint32_t i) { return static_cast<int32_t> ((*content)[i]); });
+                                                                [&] (uint32_t i) { return static_cast<int32_t> (static_cast<uint8_t> ((*content)[i])); });
                             }
                         }
                     }

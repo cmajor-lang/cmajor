@@ -28,6 +28,7 @@
 #include "unit_tests/cmaj_CLAPPluginUnitTests.h"
 #include "unit_tests/cmaj_LocalFileCacheUnitTests.h"
 #include "unit_tests/cmaj_RunCommandUnitTests.h"
+#include "unit_tests/cmaj_PatchWebViewUnitTests.h"
 
 //==============================================================================
 static void runAllTests (choc::test::TestProgress& progress)
@@ -40,6 +41,7 @@ static void runAllTests (choc::test::TestProgress& progress)
     cmaj::plugin::clap::test::runUnitTests (progress);
     cmaj::local_file_cache_tests::runUnitTests (progress);
     cmaj::run_command_tests::runUnitTests (progress);
+    cmaj::patch_webview_tests::runUnitTests (progress);
     cmaj::runServerUnitTests (progress);
 }
 
