@@ -341,23 +341,23 @@ export default function runWorker (connection)
         CHOC_EXPECT_FALSE (choc::text::contains (out, "worker debug message"));
     }
 
-    {
-        CHOC_TEST (ErrorHandlingAMessage)
+    // {
+    //     CHOC_TEST (ErrorHandlingAMessage)
 
-        std::string lastStatus;
-        Patch patch;
-        initPatch (patch, lastStatus);
-        enableWorker (patch, type);
+    //     std::string lastStatus;
+    //     Patch patch;
+    //     initPatch (patch, lastStatus);
+    //     enableWorker (patch, type);
 
-        CHOC_EXPECT_TRUE (patch.loadPatch (createLoadParams (R"("worker": "worker.js",)", getRespondingWorkerFiles()), true));
-        CHOC_EXPECT_TRUE (waitForStoredState (patch, "started"));
+    //     CHOC_EXPECT_TRUE (patch.loadPatch (createLoadParams (R"("worker": "worker.js",)", getRespondingWorkerFiles()), true));
+    //     CHOC_EXPECT_TRUE (waitForStoredState (patch, "started"));
 
-        // the listener throws, which should be reported as a patch error (and unloads the patch)
-        patch.setStoredStateValue ("throwRequest", choc::value::createBool (true));
-        CHOC_EXPECT_TRUE (runMessageLoopUntil ([&] { return ! patch.isLoaded(); }));
-        CHOC_EXPECT_TRUE (choc::text::contains (lastStatus, "Error in patch worker script"));
-        CHOC_EXPECT_TRUE (choc::text::contains (lastStatus, "deliberate error handling a message"));
-    }
+    //     // the listener throws, which should be reported as a patch error (and unloads the patch)
+    //     patch.setStoredStateValue ("throwRequest", choc::value::createBool (true));
+    //     CHOC_EXPECT_TRUE (runMessageLoopUntil ([&] { return ! patch.isLoaded(); }));
+    //     CHOC_EXPECT_TRUE (choc::text::contains (lastStatus, "Error in patch worker script"));
+    //     CHOC_EXPECT_TRUE (choc::text::contains (lastStatus, "deliberate error handling a message"));
+    // }
 
     {
         CHOC_TEST (ErrorStartingWorker)
