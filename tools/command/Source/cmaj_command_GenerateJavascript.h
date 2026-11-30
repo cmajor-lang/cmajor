@@ -517,32 +517,383 @@ export default class CmajModule extends WebAudioModule
     "PATCH_LINK", patchLink,
     "CLEANED_NAME", cleanedName));
 
-    auto index_html = choc::text::trimStart (choc::text::replace (R"(
-<html>
+    auto escapeHTML = [] (const std::string& text)
+    {
+        return choc::text::replace (text, "&", "&amp;", "<", "&lt;", ">", "&gt;", "\"", "&quot;");
+    };
+
+    std::vector<std::string> subtitleItems;
+
+    if (! manifest.description.empty() && manifest.description != manifest.name)
+        subtitleItems.push_back (escapeHTML (manifest.description));
+
+    if (! manifest.manufacturer.empty())
+        subtitleItems.push_back (escapeHTML (manifest.manufacturer));
+
+    if (! patchURL.empty())
+        subtitleItems.push_back ("<a href=\"" + escapeHTML (patchURL) + "\" target=\"_blank\" rel=\"noopener\">website</a>");
+
+    auto patchSubtitle = subtitleItems.empty() ? std::string()
+                                               : "<small>" + choc::text::joinStrings (subtitleItems, " &middot; ") + "</small>";
+
+    // This page is a small self-contained WAM host: it loads the plugin with the WAM SDK that's
+    // exported alongside it, shows its GUI below a title bar, and provides the audio, MIDI and
+    // on-screen keyboard controls in that bar.
+    auto index_html = choc::text::trimStart (choc::text::replace (R"HTML(
+<!doctype html>
+<html lang="en">
 <head>
-  <script type="module" src="https://mainline.i3s.unice.fr/wam_wc/wam-host/wamHost.js"> </script>
-  <script type="module" src="https://mainline.i3s.unice.fr/wam_wc/wam-plugin/wamPlugin.js"></script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#000000">
+<title>PATCH_TITLE</title>
+<style>
+  :root { color-scheme: dark; --bg: #000; --bar: #141417; --line: #2a2a31; --button: #24242b; --border: #3c3c46;
+          --text: #e7e4dc; --dim: #8f8c85; --accent: #e8a33d; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--bg); color: var(--text); font: 13px/1.3 system-ui, -apple-system, "Segoe UI", sans-serif;
+         display: flex; flex-direction: column; overflow: hidden; }
+  .bar { display: flex; align-items: center; gap: 8px; padding: 8px 16px; background: var(--bar);
+         border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  .title { font-weight: 700; letter-spacing: .06em; white-space: nowrap; }
+  .title small { font-weight: 400; letter-spacing: 0; color: var(--dim); margin-left: 6px; }
+  .title a { color: inherit; }
+  .title a:hover { color: var(--accent); }
+  .status { flex: 1; min-width: 12em; color: var(--dim); font-variant-numeric: tabular-nums;
+            overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .status.error { color: #ff7a6b; }
+  button { background: var(--button); color: var(--text); border: 1px solid var(--border); border-radius: 4px;
+           padding: 5px 12px; font: inherit; cursor: pointer; white-space: nowrap; }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button:disabled { opacity: .4; cursor: default; }
+  button.on { background: var(--accent); color: #000; border-color: var(--accent); }
+  #file { max-width: 16em; overflow: hidden; text-overflow: ellipsis; }
+  #panel { flex: 1; min-height: 0; position: relative; overflow: auto; }
+  /* a custom GUI has a fixed size, so centre it in the space available */
+  #panel.custom-gui > * { display: flex !important; }
+  #panel.custom-gui > * > * { margin: auto; flex-shrink: 0; }
+  #keyboard-dock { flex: 0 0 auto; height: 100px; padding: 8px 16px; background: var(--bar); border-top: 1px solid var(--line); }
+  #keyboard-dock > * { height: 100%; margin: 0 auto; outline: none; }
+  @media (max-width: 640px) { .title small { display: none; } }
+</style>
 </head>
-
-<wam-host id="host">
-</wam-host>
-
 <body>
-  <script>
-    const plugin = document.createElement ("wam-plugin");
-    plugin.id = "wamRemote";
-    plugin.src = window.location.href + "/../index.js";
+<header class="bar">
+  <span class="title">PATCH_TITLE PATCH_SUBTITLE</span>
+  <span id="status" class="status" role="status">Loading&hellip;</span>
+  <button id="audio" title="Start or suspend audio processing">Start audio</button>
+  <button id="input" title="Process the browser's audio input" hidden>Input</button>
+  <button id="file" title="Play an audio file through the patch, looped" hidden>Audio file&hellip;</button>
+  <button id="play" hidden disabled>Play</button>
+  <button id="midi" title="Use the browser's MIDI inputs" hidden>MIDI</button>
+  <button id="keyboard" title="Show or hide the on-screen keyboard" hidden>Keyboard</button>
+  <button id="stop" title="All notes off (Escape)" hidden>Stop</button>
+</header>
+<main id="panel"></main>
+<div id="keyboard-dock" hidden></div>
+<input id="file-chooser" type="file" accept="audio/*" hidden>
 
-    document.getElementById ("host").appendChild (plugin);
-  </script>
+<script type="module">
+import { initializeWamHost } from "./sdk/index.js";
+import CmajModule from "./index.js";
+import PianoKeyboard from "./cmaj_api/cmaj-piano-keyboard.js";
+
+const $ = (id) => document.getElementById (id);
+
+const audioContext = new AudioContext ({ latencyHint: "interactive" });
+let audioNode, keyboard, midiAccess, midiNames, errorMessage;
+let suspendedByUser = false;
+const activeNotes = new Set();
+
+//==============================================================================
+function updateStatus()
+{
+  const running = audioContext.state === "running";
+  $("audio").classList.toggle ("on", running);
+  $("audio").textContent = running ? "Audio on" : "Start audio";
+
+  const status = $("status");
+  status.classList.toggle ("error", !! errorMessage);
+
+  if (errorMessage)
+  {
+    status.textContent = errorMessage;
+    return;
+  }
+
+  const items = [running ? `Audio on \u00b7 ${(audioContext.sampleRate / 1000).toFixed (1)} kHz`
+                         : "Audio off \u2014 click the panel or \u201cStart audio\u201d"];
+
+  if (midiNames)
+    items.push (midiNames.length ? `MIDI: ${midiNames.join (", ")}` : "MIDI: no inputs found");
+
+  if (keyboard && ! $("keyboard-dock").hidden)
+    items.push ("play with the mouse or keys A W S E D F T G Y H U J K");
+
+  status.textContent = items.join (" \u00b7 ");
+}
+
+function showError (message, error)
+{
+  errorMessage = message + (error?.message ? `: ${error.message}` : "");
+  updateStatus();
+  if (error) console.error (error);
+}
+
+function startAudio()
+{
+  suspendedByUser = false;
+  errorMessage = undefined;
+  return audioContext.resume().catch ((e) => showError ("Couldn't start audio", e));
+}
+
+audioContext.addEventListener ("statechange", updateStatus);
+
+$("audio").addEventListener ("click", () =>
+{
+  if (audioContext.state === "running")
+  {
+    suspendedByUser = true;
+    audioContext.suspend();
+  }
+  else
+  {
+    startAudio();
+  }
+});
+
+// The first click on the patch is the user gesture that lets the browser start audio
+for (const id of ["panel", "keyboard-dock"])
+  $(id).addEventListener ("pointerdown", () => { if (audioContext.state !== "running" && ! suspendedByUser) startAudio(); }, { capture: true });
+
+//==============================================================================
+function sendMIDI (bytes)
+{
+  if (! audioNode)
+    return;
+
+  const [status, data1 = 0, data2 = 0] = bytes;
+  const type = status & 0xf0;
+  const key = ((status & 0x0f) << 8) | data1;
+
+  if (type === 0x90 && data2 > 0)       activeNotes.add (key);
+  else if (type === 0x80 || type === 0x90) activeNotes.delete (key);
+
+  audioNode.scheduleEvents ({ type: "wam-midi", time: audioContext.currentTime, data: { bytes: [status, data1, data2] } });
+}
+
+function allNotesOff()
+{
+  keyboard?.allNotesOff();
+
+  for (const key of [...activeNotes])
+    sendMIDI ([0x80 | (key >> 8), key & 0xff, 0]);
+}
+
+$("stop").addEventListener ("click", allNotesOff);
+window.addEventListener ("keydown", (e) => { if (e.key === "Escape") allNotesOff(); });
+
+function bindMIDIInputs (enable)
+{
+  midiNames = enable ? [] : undefined;
+
+  for (const input of midiAccess.inputs.values())
+  {
+    input.onmidimessage = ! enable ? null : ({ data }) =>
+    {
+      if (data.length < 2 || data[0] >= 0xf0)
+        return;
+
+      sendMIDI (data);
+      keyboard?.handleExternalMIDI ((data[0] << 16) | (data[1] << 8) | (data[2] ?? 0));
+    };
+
+    if (enable)
+      midiNames.push (input.name);
+  }
+
+  updateStatus();
+}
+
+$("midi").addEventListener ("click", async () =>
+{
+  if (! navigator.requestMIDIAccess)
+    return showError ("Web MIDI isn't available in this browser");
+
+  if ($("midi").classList.contains ("on"))
+  {
+    midiAccess.onstatechange = null;
+    bindMIDIInputs (false);
+    $("midi").classList.remove ("on");
+    return;
+  }
+
+  try
+  {
+    midiAccess ??= await navigator.requestMIDIAccess ({ sysex: false });
+    midiAccess.onstatechange = () => bindMIDIInputs (true);
+    bindMIDIInputs (true);
+    $("midi").classList.add ("on");
+  }
+  catch (e)
+  {
+    showError ("MIDI access was refused", e);
+  }
+});
+
+//==============================================================================
+function createKeyboard()
+{
+  if (! window.customElements.get ("cmaj-piano-keyboard"))
+    window.customElements.define ("cmaj-piano-keyboard", PianoKeyboard);
+
+  keyboard = new PianoKeyboard ({ naturalNoteWidth: 22, accidentalWidth: 14,
+                                  naturalNoteBorder: "1px solid #000", accidentalNoteBorder: "1px solid #000",
+                                  pressedNoteColour: "#e8a33d" });
+  keyboard.setAttribute ("root-note", "36");
+  keyboard.setAttribute ("note-count", "61");
+  keyboard.addEventListener ("note-down", (e) => sendMIDI ([0x90, e.detail.note, 100]));
+  keyboard.addEventListener ("note-up",   (e) => sendMIDI ([0x80, e.detail.note, 0]));
+  $("keyboard-dock").appendChild (keyboard);
+}
+
+function showKeyboard (show)
+{
+  $("keyboard-dock").hidden = ! show;
+  $("keyboard").classList.toggle ("on", show);
+
+  if (! show)
+    keyboard.allNotesOff();
+
+  updateStatus();
+}
+
+$("keyboard").addEventListener ("click", () => showKeyboard ($("keyboard-dock").hidden));
+
+//==============================================================================
+let inputStream, inputSource;
+
+$("input").addEventListener ("click", async () =>
+{
+  if (inputSource)
+  {
+    inputSource.disconnect();
+    inputStream.getTracks().forEach ((t) => t.stop());
+    inputSource = inputStream = undefined;
+    $("input").classList.remove ("on");
+    return;
+  }
+
+  try
+  {
+    inputStream = await navigator.mediaDevices.getUserMedia ({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    inputSource = audioContext.createMediaStreamSource (inputStream);
+    inputSource.connect (audioNode);
+    $("input").classList.add ("on");
+    startAudio();
+  }
+  catch (e)
+  {
+    showError ("Couldn't open the audio input", e);
+  }
+});
+
+const player = new Audio();
+player.loop = true;
+let playerSource;
+
+player.addEventListener ("play",  () => { $("play").textContent = "Pause"; $("play").classList.add ("on"); });
+player.addEventListener ("pause", () => { $("play").textContent = "Play";  $("play").classList.remove ("on"); });
+
+$("file").addEventListener ("click", () => $("file-chooser").click());
+
+$("file-chooser").addEventListener ("change", () =>
+{
+  const file = $("file-chooser").files[0];
+
+  if (! file)
+    return;
+
+  if (player.src)
+    URL.revokeObjectURL (player.src);
+
+  player.src = URL.createObjectURL (file);
+
+  if (! playerSource)
+  {
+    playerSource = audioContext.createMediaElementSource (player);
+    playerSource.connect (audioNode);
+  }
+
+  $("file").textContent = file.name;
+  $("file").title = file.name;
+  $("play").disabled = false;
+  startAudio();
+  player.play();
+});
+
+$("play").addEventListener ("click", () =>
+{
+  if (player.paused)
+  {
+    startAudio();
+    player.play();
+  }
+  else
+  {
+    player.pause();
+  }
+});
+
+//==============================================================================
+try
+{
+  const [hostGroupId] = await initializeWamHost (audioContext);
+  const plugin = await CmajModule.createInstance (hostGroupId, audioContext);
+
+  audioNode = plugin.audioNode;
+  audioNode.connect (audioContext.destination);
+
+  const hasCustomGUI = !! plugin.patchConnection?.manifest?.view?.src;
+  const gui = await plugin.createGui();
+
+  if (gui)
+  {
+    $("panel").classList.toggle ("custom-gui", hasCustomGUI);
+    $("panel").appendChild (gui);
+  }
+
+  if (plugin.descriptor.hasAudioInput)
+  {
+    $("input").hidden = false;
+    $("file").hidden = false;
+    $("play").hidden = false;
+  }
+
+  if (plugin.descriptor.hasMidiInput)
+  {
+    $("midi").hidden = false;
+    $("stop").hidden = false;
+    $("keyboard").hidden = false;
+    createKeyboard();
+    // a custom GUI usually has its own way to play notes, so the keyboard starts hidden
+    showKeyboard (! hasCustomGUI);
+  }
+
+  updateStatus();
+}
+catch (e)
+{
+  showError ("Couldn't load the patch", e);
+}
+</script>
 </body>
 </html>
-)",
-    "PATCH_MODULE_FILE", patchModuleFile,
-    "PATCH_NAME", manifest.name,
-    "PATCH_DESC", patchDesc,
-    "PATCH_LINK", patchLink,
-    "PATCH_ID", manifest.ID));
+)HTML",
+    "PATCH_TITLE", escapeHTML (manifest.name),
+    "PATCH_SUBTITLE", patchSubtitle));
 
     auto descriptor_json = choc::text::trimStart (choc::text::replace (R"(
 {
