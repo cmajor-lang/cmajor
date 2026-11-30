@@ -20,11 +20,11 @@
       or use the scroll-wheel. The LCD shows the parameter and its value while you do.
     - Hovering over a control shows its current value on the LCD.
     - Click an algorithm in the chart to select it.
-    - Click the LCD to pick a voice from a list of the preset bank (Escape or clicking
-      elsewhere closes it).
+    - Click the LCD to pick one of the factory voices from a list, which has a tab for each
+      of the banks A-D (Escape or clicking elsewhere closes it).
     - Double-click the LCD to edit the voice name; Enter to keep it, Escape to cancel.
-    - The PROGRAM buttons step through the 16 voices in the preset bank, wrapping round at
-      either end.
+    - The PROGRAM buttons step through the 128 factory voices, from A01 to D32, wrapping
+      round at either end.
     - Play the keyboard with the mouse (the lower down a key you click, the louder the note),
       or with the computer keyboard: A-W-S-E-D... plays from C, and Z and X change octave.
 
@@ -42,7 +42,8 @@ import { DotMatrixLCD, isDisplayableCharacter } from "./lcd.js";
 import { Knob, Slider, Wheel, Keyboard, PushButton } from "./controls.js";
 import { AlgorithmChart, isCarrier } from "./algorithms.js";
 import { wordmarkPath, wordmarkBounds } from "./cmajor-wordmark.js";
-import { numPrograms, isValidProgramNumber, getProgramNumberAfterStep, getProgramName } from "./presets/presetBank.js";
+import { bankNames, voicesPerBank, initialProgramNumber, isValidProgramNumber, getProgramNumber, getBankIndex,
+         getProgramNumberAfterStep, getProgramLabel, getProgramName } from "./presets/presetBank.js";
 
 // The panel's layout, from top to bottom: the controls end level with the bottom of the
 // algorithm chart, and the keyboard sits just below them
@@ -89,7 +90,7 @@ class TX81ZView extends HTMLElement
         this.envelopeDisplays = [];
         this.carrierTags = [];
         this.voiceName = defaultVoiceName;
-        this.currentProgram = 1;
+        this.currentProgram = initialProgramNumber;
         this.requestedProgram = undefined;
         this.lastProgramRequestTime = -Infinity;
         this.lastProgramChangeTime = -Infinity;
@@ -589,7 +590,7 @@ class TX81ZView extends HTMLElement
         const algorithm = parametersByID.get ("algorithmIn").value;
         const volume = parametersByID.get ("volumeIn").value;
 
-        this.lcd.setText ("I" + String (this.currentProgram).padStart (2, "0") + "  " + this.voiceName,
+        this.lcd.setText (getProgramLabel (this.currentProgram) + "  " + this.voiceName,
                           ("ALG " + algorithm).padEnd (8) + ("VOL" + Math.round (volume) + "dB").padStart (8));
     }
 
@@ -730,27 +731,65 @@ class TX81ZView extends HTMLElement
     }
 
     //==============================================================================
-    // The voice list, which drops down from the LCD
+    // The voice list, which drops down from the LCD. It shows one bank at a time, with a
+    // tab for each bank, and the same 32 buttons show the voices of whichever bank is chosen.
 
     createVoiceList()
     {
         this.voiceList = this.shadowRoot.querySelector ("#voice-list");
 
-        for (let programNumber = 1; programNumber <= numPrograms; ++programNumber)
+        const createButton = (className, parent, onClick) =>
         {
-            const item = document.createElement ("button");
-            item.type = "button";
-            item.tabIndex = -1;
-            item.className = "voice-list-item";
-            item.textContent = "I" + String (programNumber).padStart (2, "0") + " " + getProgramName (programNumber);
-            item.addEventListener ("click", () =>
+            const button = document.createElement ("button");
+            button.type = "button";
+            button.tabIndex = -1;
+            button.className = className;
+            button.addEventListener ("click", onClick);
+            parent.appendChild (button);
+            return button;
+        };
+
+        const tabs = document.createElement ("div");
+        tabs.className = "voice-list-tabs";
+        this.voiceList.appendChild (tabs);
+
+        this.voiceListTabs = bankNames.map ((bankName, bankIndex) =>
+        {
+            const tab = createButton ("voice-list-tab", tabs, () => this.showVoiceListBank (bankIndex));
+            tab.textContent = "BANK " + bankName;
+            return tab;
+        });
+
+        const items = document.createElement ("div");
+        items.className = "voice-list-items";
+        this.voiceList.appendChild (items);
+
+        this.voiceListItems = [];
+
+        for (let voiceIndex = 0; voiceIndex < voicesPerBank; ++voiceIndex)
+        {
+            this.voiceListItems.push (createButton ("voice-list-item", items, () =>
             {
                 this.closeVoiceList();
-                this.selectProgram (programNumber);
-            });
-
-            this.voiceList.appendChild (item);
+                this.selectProgram (getProgramNumber (this.voiceListBank, voiceIndex));
+            }));
         }
+
+        this.showVoiceListBank (getBankIndex (this.currentProgram));
+    }
+
+    showVoiceListBank (bankIndex)
+    {
+        this.voiceListBank = bankIndex;
+
+        this.voiceListTabs.forEach ((tab, index) => tab.classList.toggle ("current", index === bankIndex));
+
+        this.voiceListItems.forEach ((item, voiceIndex) =>
+        {
+            const programNumber = getProgramNumber (bankIndex, voiceIndex);
+            item.textContent = getProgramLabel (programNumber) + " " + getProgramName (programNumber);
+            item.classList.toggle ("current", programNumber === this.currentProgram);
+        });
     }
 
     isVoiceListOpen()       { return this.voiceList.classList.contains ("open"); }
@@ -764,8 +803,8 @@ class TX81ZView extends HTMLElement
         const lcdWindow = this.shadowRoot.querySelector ("#lcd-window");
         this.voiceList.style.top = (lcdWindow.offsetTop + lcdWindow.offsetHeight + 4) + "px";
 
-        this.voiceList.querySelectorAll (".voice-list-item").forEach ((item, index) =>
-            item.classList.toggle ("current", index + 1 === this.currentProgram));
+        // It opens on the current voice's bank
+        this.showVoiceListBank (getBankIndex (this.currentProgram));
 
         this.voiceList.classList.add ("open");
 
@@ -1237,10 +1276,8 @@ class TX81ZView extends HTMLElement
         right: 0;
         z-index: 10;
         display: none;
-        grid-template-columns: 1fr 1fr;
-        grid-auto-flow: column;
-        grid-template-rows: repeat(${numPrograms / 2}, auto);
-        gap: 1px 6px;
+        flex-direction: column;
+        gap: 6px;
         padding: 8px;
         border: 9px solid #12100f;
         border-radius: 4px;
@@ -1248,10 +1285,46 @@ class TX81ZView extends HTMLElement
         box-shadow: inset 0 0 8px rgba(0, 0, 0, 0.5), 0 6px 16px rgba(0, 0, 0, 0.7);
     }
 
-    #voice-list.open { display: grid; }
+    #voice-list.open { display: flex; }
+
+    /* The bank tabs sit along the top, above a line, with the chosen one inverted */
+    .voice-list-tabs {
+        display: flex;
+        gap: 4px;
+        padding-bottom: 6px;
+        border-bottom: 1px solid rgba(28, 42, 12, 0.5);
+    }
+
+    .voice-list-tab {
+        flex: 1;
+        padding: 2px 0;
+        border: 1px solid #1c2a0c;
+        border-radius: 1px;
+        background: none;
+        outline: none;
+        cursor: pointer;
+        font: bold 12px/16px Menlo, Monaco, "Courier New", monospace;
+        color: #1c2a0c;
+    }
+
+    .voice-list-tab:hover { background: rgba(28, 42, 12, 0.15); }
+
+    .voice-list-tab.current,
+    .voice-list-tab.current:hover {
+        background: #1c2a0c;
+        color: #c4d84a;
+    }
+
+    .voice-list-items {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        grid-auto-flow: column;
+        grid-template-rows: repeat(${voicesPerBank / 2}, auto);
+        gap: 0 6px;
+    }
 
     .voice-list-item {
-        padding: 3px 6px;
+        padding: 1px 6px;
         border: none;
         border-radius: 1px;
         background: none;

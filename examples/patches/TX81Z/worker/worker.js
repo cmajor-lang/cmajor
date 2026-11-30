@@ -48,8 +48,7 @@ export default function runWorker (patchConnection)
 
     patchConnection.addEndpointListener ("midiIn", ({ message }) =>
     {
-        // The bank has fewer than 128 voices, so any program change beyond the end of it is
-        // ignored, as is the MIDI channel
+        // Program changes 1-128 select the factory voices A01-D32, whatever their MIDI channel
         if (midi.isProgramChange (message))
             loadProgram (midi.getProgramChangeNumber (message) + 1);
     });

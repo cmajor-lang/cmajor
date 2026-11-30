@@ -27,6 +27,8 @@ const signed = (v) => (v > 0 ? "+" : "") + v;
 // lcd:   the parameter's name on the LCD, at most 12 characters (the LCD's top line
 //        has "OPn " in front of it for an operator parameter)
 // label: the name printed on the panel
+// skew:  if present, the controls cover the range unevenly, giving more of their travel to
+//        the low values: the value goes up as the control's position to this power
 
 const globalParameters =
 [
@@ -38,8 +40,8 @@ const globalParameters =
 const operatorParameterTemplates =
 [
     { suffix: "WaveshapeIn",       lcd: "Waveform",     label: "WAVE",     min: 1, max: 8,    step: 1, isWave: true, format: v => "W" + v },
-    { suffix: "FreqMultiplierIn",  lcd: "Freq Ratio",   label: "RATIO",    min: 0, max: 16,   step: 0,    format: v => v.toFixed (2) },
-    { suffix: "FixedIn",           lcd: "Fixed Freq",   label: "FIXED",    min: 0, max: 1000, step: 0,    format: formatFixedFrequency },
+    { suffix: "FreqMultiplierIn",  lcd: "Freq Ratio",   label: "RATIO",    min: 0, max: 28,    step: 0,   format: v => v.toFixed (2) },
+    { suffix: "FixedIn",           lcd: "Fixed Freq",   label: "FIXED",    min: 0, max: 32640, step: 0,   format: formatFixedFrequency, skew: 5 },
     { suffix: "FeedbackIn",        lcd: "Feedback",     label: "FEEDBACK", min: 0, max: 7,    step: 1 },
     { suffix: "KVSIn",             lcd: "Key Vel Sens", label: "KVS",      min: 0, max: 7,    step: 1 },
     { suffix: "RateScalingIn",     lcd: "Rate Scaling", label: "RATE SCL", min: 0, max: 3,    step: 1 },
@@ -56,8 +58,9 @@ function formatFixedFrequency (v)
     // The patch adds this to the operator's ratio-based frequency, so zero means "not fixed"
     if (v < 0.05)   return "OFF";
     if (v < 100)    return v.toFixed (1) + "Hz";
+    if (v < 10000)  return Math.round (v) + "Hz";
 
-    return Math.round (v) + "Hz";
+    return (v / 1000).toFixed (1) + "k";
 }
 
 //==============================================================================
@@ -118,8 +121,22 @@ export function constrainValue (param, value)
     return value;
 }
 
-export function toNormalised (param, value)   { return param.max > param.min ? (value - param.min) / (param.max - param.min) : 0; }
-export function fromNormalised (param, norm)  { return constrainValue (param, param.min + norm * (param.max - param.min)); }
+/** Returns a value's position, from 0 to 1, along a control's travel. */
+export function toNormalised (param, value)
+{
+    if (param.max <= param.min)
+        return 0;
+
+    const proportion = Math.min (1, Math.max (0, (value - param.min) / (param.max - param.min)));
+    return param.skew ? Math.pow (proportion, 1 / param.skew) : proportion;
+}
+
+/** Returns the value at a position, from 0 to 1, along a control's travel. */
+export function fromNormalised (param, norm)
+{
+    const proportion = param.skew ? Math.pow (norm, param.skew) : norm;
+    return constrainValue (param, param.min + proportion * (param.max - param.min));
+}
 
 export function formatValue (param, value)
 {

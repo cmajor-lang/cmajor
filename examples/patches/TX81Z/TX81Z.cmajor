@@ -36,15 +36,15 @@ graph Instrument  [[ main ]]
     input event float osc3LevelIn           [[ name: "Osc 3 Level", min: 0, max: 99, step: 1, init: 71 ]];
     input event float osc4LevelIn           [[ name: "Osc 4 Level", min: 0, max: 99, step: 1, init: 79 ]];
 
-    input event float osc1FixedIn           [[ name: "Osc 1 Fixed Freq", min: 0, max: 1000, init: 0 ]];
-    input event float osc2FixedIn           [[ name: "Osc 2 Fixed Freq", min: 0, max: 1000, init: 0 ]];
-    input event float osc3FixedIn           [[ name: "Osc 3 Fixed Freq", min: 0, max: 1000, init: 0 ]];
-    input event float osc4FixedIn           [[ name: "Osc 4 Fixed Freq", min: 0, max: 1000, init: 0 ]];
+    input event float osc1FixedIn           [[ name: "Osc 1 Fixed Freq", min: 0, max: 32640, init: 0 ]];
+    input event float osc2FixedIn           [[ name: "Osc 2 Fixed Freq", min: 0, max: 32640, init: 0 ]];
+    input event float osc3FixedIn           [[ name: "Osc 3 Fixed Freq", min: 0, max: 32640, init: 0 ]];
+    input event float osc4FixedIn           [[ name: "Osc 4 Fixed Freq", min: 0, max: 32640, init: 0 ]];
 
-    input event float osc1FreqMultiplierIn  [[ name: "Osc 1 Freq Multiplier", min: 0, max: 16, init: 0.5 ]];
-    input event float osc2FreqMultiplierIn  [[ name: "Osc 2 Freq Multiplier", min: 0, max: 16, init: 0.5 ]];
-    input event float osc3FreqMultiplierIn  [[ name: "Osc 3 Freq Multiplier", min: 0, max: 16, init: 1.0 ]];
-    input event float osc4FreqMultiplierIn  [[ name: "Osc 4 Freq Multiplier", min: 0, max: 16, init: 1.0 ]];
+    input event float osc1FreqMultiplierIn  [[ name: "Osc 1 Freq Multiplier", min: 0, max: 28, init: 0.5 ]];
+    input event float osc2FreqMultiplierIn  [[ name: "Osc 2 Freq Multiplier", min: 0, max: 28, init: 0.5 ]];
+    input event float osc3FreqMultiplierIn  [[ name: "Osc 3 Freq Multiplier", min: 0, max: 28, init: 1.0 ]];
+    input event float osc4FreqMultiplierIn  [[ name: "Osc 4 Freq Multiplier", min: 0, max: 28, init: 1.0 ]];
 
     input event int osc1FeedbackIn          [[ name: "Osc 1 Feedback", min: 0, max: 7, step: 1, init: 0 ]];
     input event int osc2FeedbackIn          [[ name: "Osc 2 Feedback", min: 0, max: 7, step: 1, init: 0 ]];

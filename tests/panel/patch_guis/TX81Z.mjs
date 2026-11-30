@@ -2,7 +2,8 @@
 // after the checks that every patch GUI gets. See README.md for how these work.
 //
 // The GUI starts with the patch's initial parameter values, so as the voice "LatelyBass" (the
-// GUI's default name), algorithm 2, volume -6 dB, and so on: if those change, so must these.
+// GUI's default name, and factory voice C15), algorithm 2, volume -6 dB, and so on: if those
+// change, so must these.
 //
 // The worker runs too, so the program buttons and the voice list load voices from the bank.
 
@@ -16,6 +17,7 @@ export default async function testTX81Z (guis, name, t)
 {
     await testControls (guis, name, t);
     await testNameEditing (guis, name, t);
+    await testVoiceList (guis, name, t);
 
     // (the pointer handling has to work whether or not pointer capture holds, which it
     // doesn't in some hosts' webviews)
@@ -48,6 +50,27 @@ const getLCDText = (page) => page.evaluate ("window.view.lcd.lines.map (l => l.r
 const getParameterValue = (page, id) => page.evaluate (`window.view.controls.get (${JSON.stringify (id)})?.param.value`);
 const getPatchParameterValue = (page, id) => page.evaluate (`window.session.getParameterValue (window.session.findEndpoint (${JSON.stringify (id)}))`);
 
+const presetBank = `import (window.pc.getResourceAddress ("gui/presets/presetBank.js"))`;
+const getExpectedIdleLine = (page, program) => page.evaluate (`${presetBank}.then (b => (b.getProgramLabel (${program}) + "  " + b.getProgramName (${program})).padEnd (16))`);
+const getProgramValues = (page, program) => page.evaluate (`${presetBank}.then (b => b.getProgramParameterValues (${program}))`);
+
+/// Returns a description of each parameter whose value in the patch or on its control isn't
+/// the one a program sets (the patch keeps them as 32-bit floats, so they're compared as those)
+async function findWrongProgramValues (page, program)
+{
+    const wrong = [];
+
+    for (const [id, value] of Object.entries (await getProgramValues (page, program)))
+    {
+        const patchValue = await getPatchParameterValue (page, id), controlValue = await getParameterValue (page, id);
+
+        if (Math.fround (patchValue) !== Math.fround (value) || (controlValue !== undefined && Math.fround (controlValue) !== Math.fround (value)))
+            wrong.push (`${id} should be ${value}: the patch has ${patchValue}, its control ${controlValue}`);
+    }
+
+    return wrong;
+}
+
 async function screenshot (page, file, selector)
 {
     if (screenshots)
@@ -79,10 +102,12 @@ async function testControls (guis, name, t)
 
     // --- the initial state
     let lcd = await getLCDText (page);
-    t.check (lcd[0] === "I01  LatelyBass ", "the idle LCD shows the voice name: " + JSON.stringify (lcd));
+    t.check (lcd[0] === "C15  LatelyBass ", "the idle LCD shows the voice C15 and its name: " + JSON.stringify (lcd));
     t.check (lcd[1].includes ("ALG 2") && lcd[1].includes ("VOL-6dB"), "the idle LCD shows algorithm 2 and the volume: " + JSON.stringify (lcd));
     t.check (await page.inView ("this.shadowRoot.querySelectorAll ('.algorithm.selected').length === 1"), "one algorithm is selected");
     t.check (await getParameterValue (page, "osc4FeedbackIn") === 7, "the initial values arrived (osc4 feedback is 7)");
+    const initialWrong = await findWrongProgramValues (page, 79);
+    t.check (initialWrong.length === 0, "the patch's initial voice is factory voice C15: " + (initialWrong.join (", ") || "all right"));
 
     // --- dragging a knob
     await page.clearSent();
@@ -92,7 +117,7 @@ async function testControls (guis, name, t)
     let sent = await getSent (page);
     const ratioValues = sent.filter (s => s[0] === "value" && s[1] === "osc1FreqMultiplierIn").map (s => s[2]);
     t.check (sent[0]?.[0] === "gestureStart" && sent.at (-1)?.[0] === "gestureEnd", "a knob drag is wrapped in a gesture");
-    t.check (ratioValues.length > 3 && Math.abs (ratioValues.at (-1) - (0.5 + 16 * 50 / 200)) < 0.3, "the ratio knob moves by a quarter turn: " + ratioValues.at (-1));
+    t.check (ratioValues.length > 3 && Math.abs (ratioValues.at (-1) - (0.5 + 28 * 50 / 200)) < 0.3, "the ratio knob moves by a quarter turn: " + ratioValues.at (-1));
     lcd = await getLCDText (page);
     t.check (lcd[0].startsWith ("OP1 Freq Ratio"), "the LCD shows the knob's parameter: " + JSON.stringify (lcd));
     await screenshot (page, "02-lcd-ratio.png", "#lcd-window");
@@ -209,7 +234,7 @@ async function testControls (guis, name, t)
     t.check (await page.evaluate (`window.getStoredState ("voiceName")`) === "Bass 1", "the patch has the new name");
     await sleep (2000);
     lcd = await getLCDText (page);
-    t.check (lcd[0] === "I01  Bass 1     ", "the idle LCD shows the new name: " + JSON.stringify (lcd));
+    t.check (lcd[0] === "C15  Bass 1     ", "the idle LCD shows the new name: " + JSON.stringify (lcd));
 
     // --- the computer keyboard
     await page.clearSent();
@@ -274,7 +299,7 @@ async function testNameEditing (guis, name, t)
     await press ("Enter");
     await sleep (50);
     s = await getState();
-    t.check (! s.editing && await page.evaluate (`window.getStoredState ("voiceName")`) === "Hi" && (await getLCDText (page))[0] === "I01  Hi         ",
+    t.check (! s.editing && await page.evaluate (`window.getStoredState ("voiceName")`) === "Hi" && (await getLCDText (page))[0] === "C15  Hi         ",
              "a short name is saved and shown");
 
     // Delete at the end does nothing, and Escape puts the old name back
@@ -286,7 +311,7 @@ async function testNameEditing (guis, name, t)
 
     await type ("X");
     await press ("Escape");
-    t.check ((await getLCDText (page))[0] === "I01  Hi         ", "escape keeps the old name");
+    t.check ((await getLCDText (page))[0] === "C15  Hi         ", "escape keeps the old name");
 
     await checkNoErrors (page, t, "while editing the name");
 }
@@ -303,10 +328,6 @@ async function testProgramButtons (guis, name, t, mode)
     if (! t.check (buttons.length === 2 && next && previous, `${mode}: there are previous and next program buttons`))
         return;
 
-    const bank = `import (window.pc.getResourceAddress ("gui/presets/presetBank.js"))`;
-    const getExpectedIdleLine = (program) => page.evaluate (`${bank}.then (b => ("I" + String (${program}).padStart (2, "0") + "  " + b.getProgramName (${program})).padEnd (16))`);
-    const getProgramValues = (program) => page.evaluate (`${bank}.then (b => b.getProgramParameterValues (${program}))`);
-
     // press and hold the next button
     await page.clearSent();
     await page.mouse ("mouseMoved", next.x, next.y);
@@ -316,25 +337,16 @@ async function testProgramButtons (guis, name, t, mode)
     await page.mouse ("mouseReleased", next.x, next.y);
     t.check (await getPressedCount() === 0, `${mode}: it pops up when it's released`);
 
-    // it sends a program change, which the worker answers by loading program 2
+    // it sends a program change, which the worker answers by loading the voice after C15,
+    // which is program 80
     await sleep (700);
     const midi = (await getSent (page)).filter (s => s[0] === "midi").map (s => s[2]);
-    t.check (midi.length === 1 && midi[0] === 0xc00100, `${mode}: the next button sends a program change to program 2: ${midi.map (m => m.toString (16))}`);
-    t.check (await page.evaluate (`window.getStoredState ("currentProgram")`) === 2, `${mode}: the worker loads program 2`);
-    t.check ((await getLCDText (page))[0] === await getExpectedIdleLine (2), `${mode}: the LCD shows program 2 and its name: ${JSON.stringify (await getLCDText (page))}`);
+    t.check (midi.length === 1 && midi[0] === 0xc04f00, `${mode}: the next button sends a program change to program 80: ${midi.map (m => m.toString (16))}`);
+    t.check (await page.evaluate (`window.getStoredState ("currentProgram")`) === 80, `${mode}: the worker loads program 80`);
+    t.check ((await getLCDText (page))[0] === await getExpectedIdleLine (page, 80), `${mode}: the LCD shows C16 and its name: ${JSON.stringify (await getLCDText (page))}`);
 
-    const values = await getProgramValues (2);
-    const wrong = [];
-
-    for (const [id, value] of Object.entries (values))
-    {
-        const patchValue = await getPatchParameterValue (page, id), controlValue = await getParameterValue (page, id);
-
-        if (patchValue !== value || (controlValue !== undefined && controlValue !== value))
-            wrong.push (`${id} should be ${value}: the patch has ${patchValue}, its control ${controlValue}`);
-    }
-
-    t.check (wrong.length === 0, `${mode}: the patch and the controls have program 2's values: ${wrong.join (", ") || "all right"}`);
+    const wrong = await findWrongProgramValues (page, 80);
+    t.check (wrong.length === 0, `${mode}: the patch and the controls have program 80's values: ${wrong.join (", ") || "all right"}`);
 
     // press, slide off, and release elsewhere
     await page.clearSent();
@@ -362,10 +374,66 @@ async function testProgramButtons (guis, name, t, mode)
     const steps = (await getSent (page)).filter (s => s[0] === "midi").map (s => ((s[2] >> 8) & 0x7f) + 1);
     const start = await page.inView ("this.currentProgram") - steps.length;
     t.check (steps.length === 5 && steps.every ((p, i) => p === start + i + 1), `${mode}: five clicks step through five programs: ${steps.join (", ")}`);
-    t.check ((await getLCDText (page))[0] === await getExpectedIdleLine (steps.at (-1)), `${mode}: the LCD shows the last one: ${JSON.stringify (await getLCDText (page))}`);
+    t.check ((await getLCDText (page))[0] === await getExpectedIdleLine (page, steps.at (-1)), `${mode}: the LCD shows the last one: ${JSON.stringify (await getLCDText (page))}`);
 
     t.check (await page.inView ("this.shadowRoot.activeElement?.className ?? ''") !== "program-button", `${mode}: the buttons don't take the keyboard focus`);
     await checkNoErrors (page, t, `${mode}: with the program buttons`);
+}
+
+//==============================================================================
+async function testVoiceList (guis, name, t)
+{
+    const page = await guis.open (name, size);
+    const getListState = () => page.inView (`({ open: this.isVoiceListOpen(),
+                                                tabs: [...this.shadowRoot.querySelectorAll (".voice-list-tab")].map (b => b.textContent + (b.classList.contains ("current") ? "*" : "")),
+                                                items: [...this.shadowRoot.querySelectorAll (".voice-list-item")].map (b => b.textContent + (b.classList.contains ("current") ? "*" : "")) })`);
+    const clickInList = async (selector, index) =>
+    {
+        const r = await page.evaluate (`(() => { const e = window.view.shadowRoot.querySelectorAll ("${selector}")[${index}].getBoundingClientRect(); return { x: e.left + e.width / 2, y: e.top + e.height / 2 }; })()`);
+        await page.click (r.x, r.y);
+        await sleep (50);
+    };
+
+    // clicking the LCD opens the list on the current voice's bank
+    let r = await page.rectOf ("#lcd-window");
+    await page.click (r.x, r.y);
+    await sleep (500);
+    let s = await getListState();
+    t.check (s.open, "clicking the LCD opens the voice list");
+    t.check (JSON.stringify (s.tabs) === JSON.stringify (["BANK A", "BANK B", "BANK C*", "BANK D"]), "the list has a tab for each bank, and opens on bank C: " + s.tabs);
+    t.check (s.items.length === 32 && s.items[0] === "C01 NylonGuit" && s.items[14] === "C15 LatelyBass*",
+             "it shows bank C's voices, with C15 highlighted: " + s.items.slice (0, 2) + " ... " + s.items[14]);
+    await screenshot (page, "08-voice-list.png");
+
+    // another bank's tab shows that bank, and leaves the list open
+    await clickInList (".voice-list-tab", 3);
+    s = await getListState();
+    t.check (s.open && s.tabs[3] === "BANK D*" && s.items[0] === "D01 BaadBreath" && s.items[31] === "D32 Efem Toms" && ! s.items.some (i => i.endsWith ("*")),
+             "the bank D tab shows bank D, with nothing highlighted: " + s.items[0] + " ... " + s.items[31]);
+
+    // picking a voice loads it and closes the list
+    await page.clearSent();
+    await clickInList (".voice-list-item", 6);
+    await sleep (700);
+    const midi = (await getSent (page)).filter (s => s[0] === "midi").map (s => s[2]);
+    t.check (midi.length === 1 && midi[0] === 0xc06600, "picking D07 sends a program change to program 103: " + midi.map (m => m.toString (16)));
+    t.check (! (await getListState()).open, "picking a voice closes the list");
+    t.check (await page.evaluate (`window.getStoredState ("currentProgram")`) === 103, "the worker loads program 103");
+    t.check ((await getLCDText (page))[0] === "D07  >>WOW<<    ", "the LCD shows D07 and its name: " + JSON.stringify (await getLCDText (page)));
+    const wrong = await findWrongProgramValues (page, 103);
+    t.check (wrong.length === 0, "the patch and the controls have D07's values: " + (wrong.join (", ") || "all right"));
+
+    // it reopens on the new voice's bank
+    r = await page.rectOf ("#lcd-window");
+    await page.click (r.x, r.y);
+    await sleep (500);
+    s = await getListState();
+    t.check (s.open && s.tabs[3] === "BANK D*" && s.items[6] === "D07 >>WOW<<*", "the list reopens on bank D, with D07 highlighted: " + s.items[6]);
+
+    await page.key ("Escape", "Escape");
+    t.check (! (await getListState()).open, "escape closes the list");
+
+    await checkNoErrors (page, t, "with the voice list");
 }
 
 //==============================================================================

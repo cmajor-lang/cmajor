@@ -213,8 +213,13 @@ class ParameterControl
         {
             e.preventDefault();
             const direction = e.deltaY < 0 ? 1 : -1;
-            const step = isStepped (this.param) ? this.param.step : (this.param.max - this.param.min) / 200;
-            this.changeValue (this.param.value + direction * step * (e.shiftKey ? 0.1 : 1));
+            const amount = direction * (e.shiftKey ? 0.1 : 1);
+
+            // A stepped control moves by its step, and the others by 1/200 of their travel
+            if (isStepped (this.param))
+                this.changeValue (this.param.value + amount * this.param.step);
+            else
+                this.changeValue (fromNormalised (this.param, Math.min (1, Math.max (0, toNormalised (this.param, this.param.value) + amount / 200))));
         }, { passive: false });
     }
 }
