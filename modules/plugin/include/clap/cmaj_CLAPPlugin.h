@@ -180,6 +180,7 @@ struct Plugin::Impl
         if (! blockRestartRequests)
         {
             isResetRequestPending = true;
+            isReloadRequired = true;
             lastRequestedManifestPath = nextPathToManifest;
             host.request_restart (std::addressof (host));
         }
@@ -269,6 +270,7 @@ private:
     std::atomic<bool> blockEditorDispatch = false;
     std::atomic<bool> blockRestartRequests = false; // Bitwig seems to crash when requesting restart whilst being restarted
     std::atomic<bool> isResetRequestPending = false; // Doesn't actually need to be atomic unless we do something in start/stop processing
+    std::atomic<bool> isReloadRequired = false; // set when the patch has changed, so it must be re-compiled even if the playback settings haven't
 
     // currently ramp frames are not applied when setting via host automation
     using SetParameterValueFromProcessFn = std::function<void(cmaj::EndpointHandle, float)>;
@@ -303,6 +305,10 @@ private:
 
     double frequency = 0;
     uint32_t maxBlockSize = 0;
+
+    // The settings that the currently loaded patch is using
+    std::filesystem::path loadedManifestPath;
+    std::optional<FrequencyAndBlockSize> loadedFrequencyAndBlockSize;
 
     using Bytes = std::vector<uint8_t>;
 
@@ -412,8 +418,37 @@ private:
     std::optional<double> cachedViewScaleFactor; // workaround Bitwig only passing the scale factor the first time the view is shown
     std::optional<ViewHolder> editor;
 
+    bool canReuseLoadedPatch (const std::filesystem::path& pathToManifest, FrequencyAndBlockSize frequencyAndBlockSize) const
+    {
+        return ! isReloadRequired
+                && patch.isPlayable()
+                && loadedFrequencyAndBlockSize.has_value()
+                && loadedFrequencyAndBlockSize->frequency == frequencyAndBlockSize.frequency
+                && loadedFrequencyAndBlockSize->maxBlockSize == frequencyAndBlockSize.maxBlockSize
+                && loadedManifestPath == pathToManifest;
+    }
+
+    void resetLoadedPatchKeepingParameterValues()
+    {
+        std::vector<std::pair<cmaj::PatchParameterPtr, float>> currentValues;
+
+        for (const auto& parameter : patch.getParameterList())
+            currentValues.emplace_back (parameter, parameter->currentValue);
+
+        // The values don't change overall, so there's nothing to tell the editor about
+        blockEditorDispatch = true;
+        patch.resetToInitialState();
+
+        for (const auto& [parameter, value] : currentValues)
+            parameter->setValue (value, true, 0, 0);
+
+        blockEditorDispatch = false;
+    }
+
     bool loadPatch (const std::filesystem::path& pathToManifest, FrequencyAndBlockSize frequencyAndBlockSize)
     {
+        loadedFrequencyAndBlockSize = {};
+
         const auto manifest = environment.makePatchManifest (pathToManifest);
 
         using InitialParameterValues = std::unordered_map<std::string, float>;
@@ -454,6 +489,9 @@ private:
         silentInputChannel.assign (frequencyAndBlockSize.maxBlockSize, 0.0f);
         discardedOutputChannel.resize (frequencyAndBlockSize.maxBlockSize);
 
+        loadedManifestPath = pathToManifest;
+        loadedFrequencyAndBlockSize = frequencyAndBlockSize;
+        isReloadRequired = false;
         return true;
     }
 };
@@ -480,6 +518,19 @@ inline bool Plugin::Impl::clapPlugin_activate (double frequencyToUse, uint32_t, 
 {
     frequency = frequencyToUse;
     maxBlockSize = maxBlockSizeToUse;
+
+    if (canReuseLoadedPatch (lastRequestedManifestPath, { frequency, maxBlockSize }))
+    {
+        resetLoadedPatchKeepingParameterValues();
+
+        if (pendingStateToApplyWhenActivated)
+        {
+            patch.setFullStoredState (pendingStateToApplyWhenActivated->fullStoredState);
+            pendingStateToApplyWhenActivated = {};
+        }
+
+        return true;
+    }
 
     if (! loadPatch (lastRequestedManifestPath, { frequency, maxBlockSize }))
         return false;
