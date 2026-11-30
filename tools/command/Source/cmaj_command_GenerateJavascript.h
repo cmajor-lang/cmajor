@@ -442,8 +442,7 @@ export default class CmajModule extends WebAudioModule
 
     this.patchConnection = await patch.createAudioWorkletNodePatchConnection (this.audioContext, "CLEANED_NAME");
 
-    const parameterList = this.buildParameterList();
-    const paramMgrNode = await ParamMgrFactory.create(this, { internalParamsConfig: parameterList } );
+    const paramMgrNode = await ParamMgrFactory.create(this, this.buildParameterConfig());
 
     node.setup (this.patchConnection, paramMgrNode);
 
@@ -481,24 +480,36 @@ export default class CmajModule extends WebAudioModule
     return super.initialize(state);
   }
 
-  buildParameterList()
+  buildParameterConfig()
   {
-    const paramList = {};
+    const paramsConfig = {}, internalParamsConfig = {};
 
     const inputParameters  = this.patchConnection.inputEndpoints.filter (({ purpose }) => purpose === "parameter");
 
     inputParameters.forEach ((endpoint) =>
     {
-      paramList[endpoint.endpointID] =
+      const minValue = endpoint.annotation.min ?? 0;
+      const maxValue = endpoint.annotation.max ?? 1;
+      const defaultValue = endpoint.annotation.init ?? minValue;
+
+      // The ParamMgr gives an onChange callback the value minus max (0, minValue), which
+      // is the offset it needs for an AudioParam's intrinsic value, so add it back here.
+      // While the context is suspended, the ParamMgr passes on the internal defaultValue
+      // without subtracting anything, so that's given with the offset already removed.
+      const offset = Math.max (0, minValue);
+
+      paramsConfig[endpoint.endpointID] = { defaultValue, minValue, maxValue };
+
+      internalParamsConfig[endpoint.endpointID] =
       {
-        defaultValue: endpoint.annotation.init,
-        minValue: endpoint.annotation.min,
-        maxValue: endpoint.annotation.max,
-        onChange: (value) => { this.patchConnection.sendEventOrValue (endpoint.endpointID, value); }
+        defaultValue: defaultValue - offset,
+        minValue,
+        maxValue,
+        onChange: (value) => { this.patchConnection.sendEventOrValue (endpoint.endpointID, value + offset); }
       };
     });
 
-    return paramList;
+    return { paramsConfig, internalParamsConfig };
   }
 
   createGui()
@@ -557,11 +568,15 @@ export default class CmajModule extends WebAudioModule
          display: flex; flex-direction: column; overflow: hidden; }
   .bar { display: flex; align-items: center; gap: 8px; padding: 8px 16px; background: var(--bar);
          border-bottom: 1px solid var(--line); flex-wrap: wrap; }
-  .title { font-weight: 700; letter-spacing: .06em; white-space: nowrap; }
+  /* (the title and status give up their space, with an ellipsis, before the buttons wrap) */
+  .info { flex: 1 1 0; min-width: 16em; display: flex; align-items: center; gap: 10px; }
+  .controls { flex: none; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .title { flex: 0 1 auto; min-width: 4em; overflow: hidden; text-overflow: ellipsis;
+           font-weight: 700; letter-spacing: .06em; white-space: nowrap; }
   .title small { font-weight: 400; letter-spacing: 0; color: var(--dim); margin-left: 6px; }
   .title a { color: inherit; }
   .title a:hover { color: var(--accent); }
-  .status { flex: 1; min-width: 12em; color: var(--dim); font-variant-numeric: tabular-nums;
+  .status { flex: 1 0 8em; min-width: 8em; color: var(--dim); font-variant-numeric: tabular-nums;
             overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .status.error { color: #ff7a6b; }
   button { background: var(--button); color: var(--text); border: 1px solid var(--border); border-radius: 4px;
@@ -576,20 +591,77 @@ export default class CmajModule extends WebAudioModule
   #panel.custom-gui > * > * { margin: auto; flex-shrink: 0; }
   #keyboard-dock { flex: 0 0 auto; height: 100px; padding: 8px 16px; background: var(--bar); border-top: 1px solid var(--line); }
   #keyboard-dock > * { height: 100%; margin: 0 auto; outline: none; }
-  @media (max-width: 640px) { .title small { display: none; } }
+
+  /* the CPU load: the patch panel's meter, sparkline and history view (panel_api/), with its
+     tokens mapped onto this page's colours */
+  .cp-theme { --cp-fg: var(--text); --cp-fg-muted: var(--dim); --cp-fg-subtle: #6b6964; --cp-divider: var(--line);
+              --cp-well-strong: #34343d; --cp-meter-track: #1d1d22; --cp-err: #ff7a6b;
+              --cp-cpu-trace: var(--dim); --cp-cpu-peak: var(--accent); --cp-cpu-over: var(--cp-err);
+              --cp-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+  .cp-cpu-button { display: inline-flex; align-items: center; gap: 8px; padding: 5px 8px; background: none; border-color: transparent; }
+  .cp-cpu-button[aria-expanded="true"] { background: var(--button); border-color: var(--border); }
+  .cp-cpu { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--dim); }
+  .cp-cpu-track { width: 48px; height: 4px; background: var(--cp-well-strong); border-radius: 999px; overflow: hidden; }
+  .cp-cpu-bar { width: 0; height: 100%; background: var(--dim); transition: width .15s ease; }
+  .cp-cpu-bar.cp-high { background: var(--cp-err); }
+  .cp-cpu-text { min-width: 3.5em; text-align: left; font-family: var(--cp-mono); font-variant-numeric: tabular-nums; }
+  .cp-cpu-spark { display: block; width: 48px; height: 16px; background: var(--cp-meter-track); border-radius: 2px; }
+  .cp-popover { position: fixed; z-index: 10; width: 400px; max-width: calc(100vw - 16px); padding-bottom: 12px; background: var(--bar);
+                border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 8px 28px rgb(0 0 0 / .6); }
+  .cp-section-title { margin: 0; padding: 12px 12px 6px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--dim); }
+  .cp-count { margin-left: 6px; font-size: 10px; font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--cp-fg-subtle); }
+  .cp-empty { margin: 0; font-size: 12px; color: var(--dim); }
+  .cp-dim { color: var(--dim); }
+  .cp-spacer { flex: 1; }
+  .cp-small-button { padding: 2px 8px; font-size: 11px; }
+  .cp-cpu-chart { position: relative; margin: 0 12px; padding-bottom: 20px; }
+  .cp-cpu-chart-canvas { display: block; width: 100%; height: 120px; border-radius: 4px; }
+  :is(.cp-cpu-budget-label, .cp-cpu-scale-label, .cp-cpu-axis-label) { position: absolute; font-family: var(--cp-mono); font-size: 10px;
+                                                                         font-variant-numeric: tabular-nums; color: var(--cp-fg-subtle);
+                                                                         pointer-events: none; white-space: nowrap; }
+  .cp-cpu-budget-label { left: 6px; transform: translateY(-100%); color: var(--cp-cpu-over); }
+  .cp-cpu-scale-label { top: 8px; left: 6px; }
+  .cp-cpu-chart-empty { position: absolute; inset: 0 0 20px; display: grid; place-items: center; }
+  .cp-cpu-axis { position: absolute; left: 0; right: 0; bottom: 0; height: 20px; }
+  .cp-cpu-axis-label { bottom: 4px; transform: translateX(-50%); }
+  .cp-cpu-axis-label[data-edge="start"] { transform: none; }
+  .cp-cpu-axis-label[data-edge="end"] { transform: translateX(-100%); }
+  .cp-cpu-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 8px 0 0; padding: 0 12px; }
+  .cp-cpu-stat { display: flex; flex-direction: column-reverse; gap: 2px; min-width: 0; }
+  .cp-cpu-stat dt { font-size: 11px; color: var(--dim); }
+  .cp-cpu-stat-value { margin: 0; font-family: var(--cp-mono); font-size: 15px; font-variant-numeric: tabular-nums; }
+  .cp-cpu-stat.cp-over .cp-cpu-stat-value { color: var(--cp-err); }
+  .cp-cpu-footer { display: flex; align-items: center; gap: 6px; margin-top: 12px; padding: 0 12px; font-size: 11px; }
+  .cp-cpu-budget-value { font-family: var(--cp-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .cp-cpu-note { margin: 10px 12px 0; font-size: 11px; color: var(--cp-fg-subtle); }
+
+  /* the "Get WAM" popover */
+  .wam-link-hint { margin: 0 12px 10px; color: var(--dim); }
+  .wam-link-row { display: flex; gap: 6px; margin: 0 12px; }
+  .wam-url { flex: 1; min-width: 0; padding: 5px 8px; font: 12px var(--cp-mono); color: var(--text); background: var(--bg);
+             border: 1px solid var(--border); border-radius: 4px; }
+  .wam-url:focus { outline: none; border-color: var(--accent); }
+  .wam-link-status { min-height: 1.3em; margin: 8px 12px 0; font-size: 11px; color: var(--dim); }
+
+  @media (max-width: 640px) { .title small, .cp-cpu-spark { display: none; } }
 </style>
 </head>
-<body>
+<body class="cp-theme">
 <header class="bar">
-  <span class="title">PATCH_TITLE PATCH_SUBTITLE</span>
-  <span id="status" class="status" role="status">Loading&hellip;</span>
-  <button id="audio" title="Start or suspend audio processing">Start audio</button>
-  <button id="input" title="Process the browser's audio input" hidden>Input</button>
-  <button id="file" title="Play an audio file through the patch, looped" hidden>Audio file&hellip;</button>
-  <button id="play" hidden disabled>Play</button>
-  <button id="midi" title="Use the browser's MIDI inputs" hidden>MIDI</button>
-  <button id="keyboard" title="Show or hide the on-screen keyboard" hidden>Keyboard</button>
-  <button id="stop" title="All notes off (Escape)" hidden>Stop</button>
+  <div class="info">
+    <span class="title">PATCH_TITLE PATCH_SUBTITLE</span>
+    <span id="status" class="status" role="status">Loading&hellip;</span>
+  </div>
+  <div class="controls">
+    <button id="audio" title="Start or suspend audio processing">Start audio</button>
+    <button id="input" title="Process the browser's audio input" hidden>Input</button>
+    <button id="file" title="Play an audio file through the patch, looped" hidden>Audio file&hellip;</button>
+    <button id="play" hidden disabled>Play</button>
+    <button id="midi" title="Use the browser's MIDI inputs" hidden>MIDI</button>
+    <button id="keyboard" title="Show or hide the on-screen keyboard" hidden>Keyboard</button>
+    <button id="stop" title="All notes off (Escape)" hidden>Stop</button>
+    <button id="get-wam" title="Get the URL of this plugin's WAM module, to use it in another host">Get WAM</button>
+  </div>
 </header>
 <main id="panel"></main>
 <div id="keyboard-dock" hidden></div>
@@ -599,6 +671,10 @@ export default class CmajModule extends WebAudioModule
 import { initializeWamHost } from "./sdk/index.js";
 import CmajModule from "./index.js";
 import PianoKeyboard from "./cmaj_api/cmaj-piano-keyboard.js";
+import { CPUHistory } from "./panel_api/core/cpu-history.js";
+import { FrameScheduler } from "./panel_api/core/frame-scheduler.js";
+import { CPUMeter } from "./panel_api/widgets/cpu-meter.js";
+import { CPUSparkline, CPUHistoryView } from "./panel_api/widgets/cpu-history-chart.js";
 
 const $ = (id) => document.getElementById (id);
 
@@ -848,6 +924,185 @@ $("play").addEventListener ("click", () =>
 });
 
 //==============================================================================
+// The CPU load: a meter and sparkline in the title bar (shown while the audio runs), which open
+// a popover with the panel's history chart and stats
+function createCPUDisplay (patchConnection)
+{
+  const scheduler = new FrameScheduler();
+  const history = new CPUHistory();
+  history.attach (patchConnection);
+
+  const meter = new CPUMeter (patchConnection);
+  meter.element.removeAttribute ("title");
+  const sparkline = new CPUSparkline (history, { scheduler });
+
+  // (the view shows the time budget per block from the audio device's properties)
+  const deviceProperties = { rate: audioContext.sampleRate, blockSize: 128 };
+  const store = { get: (key) => key === "deviceProperties" ? deviceProperties : undefined,
+                  subscribe: (keys, listener, callNow) => { if (callNow) listener(); return () => {}; } };
+
+  const view = new CPUHistoryView ({ store, scheduler }, history);
+  const note = document.createElement ("p");
+  note.className = "cp-cpu-note";
+  note.hidden = true;
+  view.element.append (note);
+
+  patchConnection.addCPUListener ((info) =>
+  {
+    note.hidden = ! (info?.timerResolutionMs > 0);
+    note.textContent = `This browser only gives audio code a ${info?.timerResolutionMs} ms timer, so the load is an average `
+                         + `over many blocks, and each peak is the least that its slowest block can have taken.`;
+  });
+
+  const button = document.createElement ("button");
+  button.className = "cp-cpu-button";
+  button.title = "Audio CPU load: click for its history";
+  button.hidden = true;
+  button.append (meter.element, sparkline.element);
+  $("audio").before (button);
+
+  const popover = attachPopover (button, view.element, { label: "CPU history",
+                                                         onOpen:  () => view.setActive (true),
+                                                         onClose: () => view.setActive (false) });
+
+  const update = () =>
+  {
+    const running = audioContext.state === "running";
+    button.hidden = ! running;
+    sparkline.setActive (running);
+
+    if (! running)
+    {
+      meter.reset();
+      history.addGap();   // (so the chart doesn't join its line across the time the audio was off)
+      popover.close();
+    }
+  };
+
+  audioContext.addEventListener ("statechange", update);
+  update();
+}
+
+//==============================================================================
+// Makes a button open and close a popover holding the given content, placed below the button.
+// It closes on a click outside it, or Escape. Returns { open, close, isOpen }.
+function attachPopover (button, content, { label, onOpen, onClose } = {})
+{
+  const popover = document.createElement ("div");
+  popover.className = "cp-popover";
+  popover.setAttribute ("role", "dialog");
+  popover.setAttribute ("aria-label", label);
+  popover.hidden = true;
+  popover.append (content);
+  document.body.append (popover);
+
+  button.setAttribute ("aria-haspopup", "dialog");
+  button.setAttribute ("aria-expanded", "false");
+
+  const position = () =>
+  {
+    const r = button.getBoundingClientRect();
+    popover.style.top = `${r.bottom + 6}px`;
+    popover.style.left = `${Math.max (8, Math.min (window.innerWidth - popover.offsetWidth - 8, r.right - popover.offsetWidth))}px`;
+  };
+
+  const handleOutside = (e) => { if (! popover.contains (e.target) && ! button.contains (e.target)) close(); };
+  const handleKey = (e) => { if (e.key === "Escape") { close(); button.focus(); } };
+
+  function open()
+  {
+    onOpen?.();
+    popover.hidden = false;
+    position();
+    button.setAttribute ("aria-expanded", "true");
+    document.addEventListener ("pointerdown", handleOutside, true);
+    document.addEventListener ("keydown", handleKey, true);
+    window.addEventListener ("resize", position);
+  }
+
+  function close()
+  {
+    if (popover.hidden)
+      return;
+
+    popover.hidden = true;
+    button.setAttribute ("aria-expanded", "false");
+    document.removeEventListener ("pointerdown", handleOutside, true);
+    document.removeEventListener ("keydown", handleKey, true);
+    window.removeEventListener ("resize", position);
+    onClose?.();
+  }
+
+  button.addEventListener ("click", () => popover.hidden ? open() : close());
+  return { open, close, get isOpen() { return ! popover.hidden; } };
+}
+
+//==============================================================================
+// "Get WAM": the address of this plugin's WAM module (the index.js next to this page), to load
+// it into another WAM host, with a button to copy it
+function createWAMLinkPopover()
+{
+  const moduleURL = new URL ("index.js", window.location.href).href;
+
+  const field = document.createElement ("input");
+  field.className = "wam-url";
+  field.type = "text";
+  field.readOnly = true;
+  field.value = moduleURL;
+  field.setAttribute ("aria-label", "WAM module URL");
+  field.addEventListener ("focus", () => field.select());
+
+  const copyButton = document.createElement ("button");
+  copyButton.textContent = "Copy";
+
+  const content = document.createElement ("div");
+  content.className = "wam-link";
+  content.innerHTML = `<h3 class="cp-section-title">WAM module</h3>
+                       <p class="wam-link-hint">Load this URL into any Web Audio Modules 2.0 host to use this plugin there.</p>
+                       <div class="wam-link-row"></div>
+                       <p class="wam-link-status" role="status"></p>`;
+  content.querySelector (".wam-link-row").append (field, copyButton);
+  const status = content.querySelector (".wam-link-status");
+
+  async function copy()
+  {
+    let copied = false;
+
+    try
+    {
+      await navigator.clipboard.writeText (moduleURL);
+      copied = true;
+    }
+    catch
+    {
+      // (the clipboard API needs a secure context: fall back to copying the selected text)
+      field.focus();
+      field.select();
+      copied = document.execCommand?.("copy") ?? false;
+    }
+
+    status.textContent = copied ? "Copied to the clipboard" : "Couldn't copy it: select the URL and copy it yourself";
+    copyButton.textContent = copied ? "Copied" : "Copy";
+    copyButton.classList.toggle ("on", copied);
+  }
+
+  copyButton.addEventListener ("click", copy);
+
+  attachPopover ($("get-wam"), content, {
+    label: "WAM module URL",
+    onOpen: () =>
+    {
+      status.textContent = "";
+      copyButton.textContent = "Copy";
+      copyButton.classList.remove ("on");
+      setTimeout (() => { field.focus(); field.select(); });
+    }
+  });
+}
+
+createWAMLinkPopover();
+
+//==============================================================================
 try
 {
   const [hostGroupId] = await initializeWamHost (audioContext);
@@ -855,6 +1110,9 @@ try
 
   audioNode = plugin.audioNode;
   audioNode.connect (audioContext.destination);
+
+  if (plugin.patchConnection?.addCPUListener)
+    createCPUDisplay (plugin.patchConnection);
 
   const hasCustomGUI = !! plugin.patchConnection?.manifest?.view?.src;
   const gui = await plugin.createGui();
@@ -931,6 +1189,14 @@ catch (e)
     generatedFiles.addFile ("index.html", index_html);
     generatedFiles.addFile ("index.js", index_js);
     generatedFiles.addFile ("descriptor.json", descriptor_json);
+
+    // the patch panel's CPU meter, sparkline and history view, which the page's title bar shows
+    for (auto name : { "core/cpu-history.js", "core/dom.js", "core/frame-scheduler.js", "core/theme.js",
+                       "widgets/cpu-history-chart.js", "widgets/cpu-meter.js", "widgets/widget-base.js" })
+    {
+        auto path = std::string ("panel_api/") + name;
+        generatedFiles.addFile (path, cmaj::EmbeddedAssets::getInstance().getContent (path));
+    }
 
     generatedFiles.addPatchResources (manifest);
     generatedFiles.addWamResources();

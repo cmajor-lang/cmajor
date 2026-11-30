@@ -176,6 +176,59 @@ function registerWorkletProcessor (workletName, CmajorClass, hostDescription)
         });
     }
 
+    /** Measures how long each block takes to process, as a proportion of the time that the
+     *  block's audio lasts, and reports it with sendReport ({ level, peak, timerResolutionMs })
+     *  every framesPerReport frames (0 turns it off), like the patch player's cpu_info messages.
+     *
+     *  level is the mean load over the frames since the last report, and peak the load of the
+     *  slowest block. Some browsers (e.g. Chrome) give an AudioWorklet no `performance` object,
+     *  leaving only Date.now(), which counts whole milliseconds: a block lasts only ~3 ms, but the
+     *  rounding averages out over the hundreds of blocks in a report, so the level stays accurate.
+     *  A single block's time can be up to 1 ms more than measured, though, so then peak is a
+     *  lower bound (its measured time less the timer's resolution), and a peak over 1.0 means
+     *  that a block definitely overran.
+     *
+     *  @param {number} sampleRate @param {(report: {level: number, peak: number, timerResolutionMs: number}) => void} sendReport
+     */
+    function makeCPUMonitor (sampleRate, sendReport)
+    {
+        const perf = /** @type {any} */ (globalThis).performance;
+        const hasHighResolutionTimer = typeof perf?.now === "function";
+        const now = hasHighResolutionTimer ? () => perf.now() : () => Date.now();
+        const timerResolutionMs = hasHighResolutionTimer ? 0 : 1;
+
+        let framesPerReport = 0, frames = 0, busyMs = 0, peak = 0, startTime = 0;
+
+        return {
+            get isActive()  { return framesPerReport > 0; },
+
+            setFramesPerReport (/** @type {number} */ numFrames)
+            {
+                framesPerReport = Math.max (0, Math.floor (Number (numFrames) || 0));
+                frames = busyMs = peak = 0;
+            },
+
+            startBlock()    { startTime = now(); },
+
+            endBlock (/** @type {number} */ numFrames)
+            {
+                const elapsedMs = now() - startTime;
+                const blockMs = numFrames * 1000 / sampleRate;
+
+                busyMs += elapsedMs;
+                frames += numFrames;
+                peak = Math.max (peak, Math.max (0, elapsedMs - timerResolutionMs) / blockMs);
+
+                if (frames >= framesPerReport)
+                {
+                    const level = busyMs / (frames * 1000 / sampleRate);
+                    sendReport ({ level, peak: Math.max (peak, level), timerResolutionMs });
+                    frames = busyMs = peak = 0;
+                }
+            }
+        };
+    }
+
     // @ts-ignore - AudioWorkletProcessor is a global in the AudioWorklet context
     const AudioWorkletProcessorBase = /** @type {any} */ (typeof AudioWorkletProcessor !== "undefined" ? AudioWorkletProcessor : class {});
 
@@ -192,6 +245,8 @@ function registerWorkletProcessor (workletName, CmajorClass, hostDescription)
 
             this.processImpl = undefined;
             this.consumeOutputEvents = undefined;
+            /** @type {ReturnType<typeof makeCPUMonitor> | undefined} */
+            this.cpuMonitor = undefined;
 
             const { sessionID = Date.now() & 0x7fffffff, initialValueOverrides = {} } = processorOptions;
 
@@ -208,9 +263,12 @@ function registerWorkletProcessor (workletName, CmajorClass, hostDescription)
         {
             const input = inputs[0];
             const output = outputs[0];
+            const cpuMonitor = this.cpuMonitor?.isActive ? this.cpuMonitor : undefined;
 
+            cpuMonitor?.startBlock();
             this.processImpl?.(input, output);
             this.consumeOutputEvents?.();
+            cpuMonitor?.endBlock (128);
 
             return true;
         }
@@ -289,6 +347,8 @@ function registerWorkletProcessor (workletName, CmajorClass, hostDescription)
                         }
                     },
                 });
+
+                this.cpuMonitor = makeCPUMonitor (this.workletSampleRate, (report) => this.sendPatchMessage ({ type: "cpu_info", message: report }));
 
                 const blockSize = 128;
                 const prepareInputFrames = makeInputStreamEndpointHandler (wrapper);
@@ -455,6 +515,10 @@ function registerWorkletProcessor (workletName, CmajorClass, hostDescription)
                             break;
                         }
 
+                        case "set_cpu_info_rate":
+                            this.cpuMonitor?.setFramesPerReport (msg.framesPerCallback);
+                            break;
+
                         default:
                             break;
                     }
@@ -541,6 +605,8 @@ export class AudioWorkletPatchConnection extends PatchConnection
         this.manifest = manifest;
         /** @type {Record<string, any>} */
         this.cachedState = {};
+        /** @type {number | undefined} */
+        this.cpuFramesPerUpdate = undefined;
     }
 
     //==============================================================================
@@ -691,6 +757,45 @@ export class AudioWorkletPatchConnection extends PatchConnection
     sendMessageToServer (msg)
     {
         this.audioNode?.port.postMessage ({ type: "patch", payload: msg });
+    }
+
+    //==============================================================================
+    // CPU level monitoring methods (the same as ServerSession's):
+
+    /** Attaches a listener function which will be sent messages containing CPU info:
+     *  { level, peak, timerResolutionMs }, where level is the mean load (the proportion of the
+     *  time available that processing took) since the last message, and peak the slowest block's.
+     *  timerResolutionMs is non-zero when the browser gives the audio thread only a coarse timer,
+     *  in which case peak is a lower bound. To remove the listener, call `removeCPUListener()`.
+     *  To change the rate of these messages, pass `framesPerUpdate`, or use
+     *  `setCPULevelUpdateRate()` (either way, the rate is shared by all the CPU listeners).
+     *  @param {Function} listener
+     *  @param {number} [framesPerUpdate]
+     */
+    addCPUListener (listener, framesPerUpdate)
+    {
+        if (framesPerUpdate !== undefined)
+            this.cpuFramesPerUpdate = framesPerUpdate;
+
+        this.addEventListener ("cpu_info", listener);
+        this.updateCPULevelUpdateRate();
+    }
+
+    /** Removes a listener that was previously attached with `addCPUListener()`.
+     *  @param {Function} listener
+     */
+    removeCPUListener (listener)                    { this.removeEventListener ("cpu_info", listener); this.updateCPULevelUpdateRate(); }
+
+    /** Changes the frequency at which CPU level update messages are sent to listeners.
+     *  @param {number} framesPerUpdate
+     */
+    setCPULevelUpdateRate (framesPerUpdate)         { this.cpuFramesPerUpdate = framesPerUpdate; this.updateCPULevelUpdateRate(); }
+
+    /** @private */
+    updateCPULevelUpdateRate()
+    {
+        const rate = this.getNumListenersForType ("cpu_info") > 0 ? (this.cpuFramesPerUpdate || 15000) : 0;
+        this.sendMessageToServer ({ type: "set_cpu_info_rate", framesPerCallback: rate });
     }
 
     /** @override @param {string} key */
