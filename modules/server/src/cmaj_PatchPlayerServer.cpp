@@ -2256,15 +2256,34 @@ namespace
                 CHOC_EXPECT_TRUE (state["recording"].getBool());
                 CHOC_EXPECT_TRUE (state["playing"].getBool());     // (recording doesn't clear it)
 
+                // (client2's copies of the earlier broadcasts may still be arriving, so this only
+                // counts the states that have looping set, which none of those did)
+                auto countLoopingStates = [] (TestClient& client)
+                {
+                    std::unique_lock<std::mutex> lock (client.mutex);
+                    size_t total = 0;
+
+                    for (auto& m : client.receivedMessages)
+                        if (auto message = choc::json::parse (m); message["type"].toString() == "transport_state"
+                                                                   && message["message"]["looping"].getWithDefault<bool> (false))
+                            ++total;
+
+                    return total;
+                };
+
                 client2.clearReceivedMessages();
                 state = setTransport (R"("looping": true, "playing": false)");
                 CHOC_EXPECT_TRUE (state["looping"].getBool());
                 CHOC_EXPECT_FALSE (state["playing"].getBool());
                 CHOC_EXPECT_TRUE (state["recording"].getBool());
 
-                // ...and is broadcast to every client of the session
+                // ...and is broadcast to every client of the session (once: after it arrives, this
+                // waits a little longer in case of a duplicate)
+                for (int i = 0; i < 100 && countLoopingStates (client2) == 0; ++i)
+                    std::this_thread::sleep_for (std::chrono::milliseconds (10));
+
                 std::this_thread::sleep_for (std::chrono::milliseconds (100));
-                CHOC_EXPECT_EQ (client2.countReceivedMessages ("transport_state"), static_cast<size_t> (1));
+                CHOC_EXPECT_EQ (countLoopingStates (client2), static_cast<size_t> (1));
 
                 // the position is in frames: 1 second at 90 bpm is 1.5 quarter-notes, and 7/8 bars are 3.5 long
                 state = setTransport (R"("position": 44100)");
