@@ -262,3 +262,119 @@ processor MessageSink
         advance();
     }
 }
+
+## testProcessor()
+
+// The VoiceAllocator remembers each channel's latest pitch bend, pressure and slide,
+// and passes them all on to a voice that starts a new note on that channel
+graph Test [[ main ]]
+{
+    output event int result;
+
+    node
+    {
+        source    = NoteSource;
+        allocator = std::voices::VoiceAllocator (2);
+        sink      = VoiceSink;
+    }
+
+    connection
+    {
+        source.out -> allocator.eventIn;
+        allocator.voiceEventOut[0] -> sink.voice0;
+        allocator.voiceEventOut[1] -> sink.voice1;
+        sink.result -> result;
+    }
+}
+
+processor NoteSource
+{
+    output event (std::notes::NoteOn, std::notes::PitchBend, std::notes::Pressure, std::notes::Slide) out;
+
+    void main()
+    {
+        // values arriving before any voices are playing on channel 1
+        out <- std::notes::PitchBend (1, 2.0f);
+        out <- std::notes::Pressure (1, 0.5f);
+        out <- std::notes::NoteOn (1, 60.0f, 1.0f);
+        advance();
+
+        // values changing while a note is playing
+        out <- std::notes::PitchBend (1, -1.0f);
+        out <- std::notes::Slide (1, 0.3f);
+        advance();
+
+        // a new voice on channel 1 gets all its current values
+        out <- std::notes::NoteOn (1, 62.0f, 1.0f);
+        advance();
+
+        // channel 2 has had no values, so the stolen voice gets zeros, clearing the
+        // values it had on channel 1
+        out <- std::notes::NoteOn (2, 64.0f, 1.0f);
+        advance();
+
+        // a value going back to zero is sent to the playing voices
+        out <- std::notes::Pressure (1, 0.0f);
+        advance();
+
+        // a stolen voice that returns to channel 1 gets all its current values
+        out <- std::notes::NoteOn (1, 65.0f, 1.0f);
+        advance();
+
+        loop { advance(); }
+    }
+}
+
+processor VoiceSink
+{
+    input event (std::notes::NoteOn,
+                 std::notes::NoteOff,
+                 std::notes::PitchBend,
+                 std::notes::Pressure,
+                 std::notes::Slide) voice0, voice1;
+
+    output event int result;
+
+    // Each event is logged as (1000 * voice) + 100 + pitch for a note-on, + 200 + pitch for
+    // a note-off, + 300 + (10 * bend + 50) for a pitch bend, + 400 + (10 * pressure) for a
+    // pressure, and + 500 + (10 * slide) for a slide
+    let expected = int[] (160, 370, 405, 500,
+                          340, 503,
+                          1162, 1340, 1405, 1503,
+                          260, 164, 350, 400, 500,
+                          1400,
+                          1262, 1165, 1340, 1400, 1503);
+
+    event voice0 (std::notes::NoteOn e)     { log (100 + int (e.pitch)); }
+    event voice0 (std::notes::NoteOff e)    { log (200 + int (e.pitch)); }
+    event voice0 (std::notes::PitchBend e)  { log (350 + roundToInt (e.bendSemitones * 10.0f)); }
+    event voice0 (std::notes::Pressure e)   { log (400 + roundToInt (e.pressure * 10.0f)); }
+    event voice0 (std::notes::Slide e)      { log (500 + roundToInt (e.slide * 10.0f)); }
+    event voice1 (std::notes::NoteOn e)     { log (1100 + int (e.pitch)); }
+    event voice1 (std::notes::NoteOff e)    { log (1200 + int (e.pitch)); }
+    event voice1 (std::notes::PitchBend e)  { log (1350 + roundToInt (e.bendSemitones * 10.0f)); }
+    event voice1 (std::notes::Pressure e)   { log (1400 + roundToInt (e.pressure * 10.0f)); }
+    event voice1 (std::notes::Slide e)      { log (1500 + roundToInt (e.slide * 10.0f)); }
+
+    void log (int value)
+    {
+        if (numLogged >= expected.size || expected.at (numLogged) != value)
+            success = false;
+
+        ++numLogged;
+    }
+
+    int numLogged = 0;
+    bool success = true;
+
+    void main()
+    {
+        loop
+        {
+            if (numLogged >= expected.size)
+                result <- (success && numLogged == expected.size) ? 1 : 0;
+
+            advance();
+        }
+    }
+}

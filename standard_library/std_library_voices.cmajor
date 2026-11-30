@@ -40,6 +40,13 @@ namespace std::voices
         otherwise it will steal the least-recently-used active voice. For more
         fancy note-stealing algorithms, you can use this as an example and add
         your own logic!
+
+        Pitch bend, pressure and slide events are sent to all the voices playing on
+        their channel, and the allocator remembers the latest value of each one per
+        channel. Each new note is followed by a PitchBend, Pressure and Slide event with
+        its channel's current values, so a voice that starts while (for example) the
+        pitch wheel is held picks up the current bend, and a reused voice never keeps
+        values from its previous note.
     */
     processor VoiceAllocator (int numVoices,
                               int MPEMasterChannel = 0)
@@ -73,6 +80,14 @@ namespace std::voices
             voiceState[oldest].start (noteOn.channel, noteOn.pitch);
 
             voiceEventOut[oldest] <- noteOn;
+
+            // the new voice missed any per-channel values sent before it started, and may
+            // still hold values from its previous note, so pass on the channel's current ones
+            let channel = channelState.at (noteOn.channel);
+
+            voiceEventOut[oldest] <- std::notes::PitchBend (noteOn.channel, channel.bendSemitones);
+            voiceEventOut[oldest] <- std::notes::Pressure (noteOn.channel, channel.pressure);
+            voiceEventOut[oldest] <- std::notes::Slide (noteOn.channel, channel.slide);
         }
 
         event eventIn (std::notes::NoteOff noteOff)
@@ -97,6 +112,8 @@ namespace std::voices
 
         event eventIn (std::notes::PitchBend bend)
         {
+            channelState.at (bend.channel).bendSemitones = bend.bendSemitones;
+
             for (wrap<numVoices> i)
                 if (voiceState[i].channel == bend.channel)
                     voiceEventOut[i] <- bend;
@@ -104,6 +121,8 @@ namespace std::voices
 
         event eventIn (std::notes::Pressure pressure)
         {
+            channelState.at (pressure.channel).pressure = pressure.pressure;
+
             for (wrap<numVoices> i)
                 if (voiceState[i].channel == pressure.channel)
                     voiceEventOut[i] <- pressure;
@@ -111,6 +130,8 @@ namespace std::voices
 
         event eventIn (std::notes::Slide slide)
         {
+            channelState.at (slide.channel).slide = slide.slide;
+
             for (wrap<numVoices> i)
                 if (voiceState[i].channel == slide.channel)
                     voiceEventOut[i] <- slide;
@@ -175,8 +196,15 @@ namespace std::voices
             }
         }
 
+        /// The latest per-channel values, which get passed on to voices that start later
+        struct ChannelState
+        {
+            float32 bendSemitones, pressure, slide;
+        }
+
         static_assert (numVoices > 0);
         VoiceState[numVoices] voiceState;
+        ChannelState[64] channelState; // (assumes that channel IDs are <64, like the sustain flags below)
 
         int32 nextActiveTime = 0x70000000, nextInactiveTime = 1;
 
