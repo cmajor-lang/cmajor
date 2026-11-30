@@ -819,7 +819,10 @@ $("midi").addEventListener ("click", async () =>
   }
 });
 
-//==============================================================================
+)HTML"
+
+// Split string to avoid MSVC compiler issues
+R"HTML(//==============================================================================
 function createKeyboard()
 {
   if (! window.customElements.get ("cmaj-piano-keyboard"))
