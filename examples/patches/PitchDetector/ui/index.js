@@ -295,6 +295,10 @@ class TunerView extends HTMLElement
                 background: #101010;
                 height: 100%;
                 width: 100%;
+
+                /* Stops touch-screen browsers flashing a highlight over whatever element
+                   handles a tap */
+                -webkit-tap-highlight-color: transparent;
             }
 
             .tuner-display {

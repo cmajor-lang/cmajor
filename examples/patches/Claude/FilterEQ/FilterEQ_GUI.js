@@ -46,6 +46,12 @@ class FilterEQGUI extends HTMLElement
     {
         this.shadowRoot.innerHTML = `
             <style>
+                /* Stops touch-screen browsers flashing a highlight over whatever element
+                   handles a tap */
+                :host {
+                    -webkit-tap-highlight-color: transparent;
+                }
+
                 * {
                     margin: 0;
                     padding: 0;

@@ -89,6 +89,10 @@ Bar start quarter-note:  ${this.barQuarterNote}`;
                 padding: 1em;
                 overflow: auto;
                 color: #eee;
+
+                /* Stops touch-screen browsers flashing a highlight over whatever element
+                   handles a tap */
+                -webkit-tap-highlight-color: transparent;
             }
 
             .main pre {

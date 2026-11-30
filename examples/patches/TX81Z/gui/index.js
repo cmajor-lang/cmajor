@@ -990,6 +990,10 @@ class TX81ZView extends HTMLElement
         touch-action: none;
         cursor: default;
 
+        /* On touch screens, browsers flash a highlight over whatever element handles a tap,
+           which for the keyboard is the whole thing: the controls show their own presses */
+        -webkit-tap-highlight-color: transparent;
+
         --panel: #2d2925;
         --panel-dark: #1f1c1a;
         --print: #e6dcc3;

@@ -180,6 +180,10 @@ async function testControls (guis, name, t)
              "gliding along the keyboard plays C2 then D2: " + midi.join (" "));
     t.check (await page.inView ("this.shadowRoot.querySelectorAll ('.key.down').length === 0"), "the keys are released");
 
+    // on a touch screen, tapping a key mustn't flash the browser's tap highlight over the whole keyboard
+    const tapHighlight = await page.inView ("getComputedStyle (this.shadowRoot.querySelector ('.keyboard')).webkitTapHighlightColor");
+    t.check (tapHighlight === "rgba(0, 0, 0, 0)", "the keyboard has no tap highlight: " + tapHighlight);
+
     // --- MIDI from elsewhere lights the keys
     await page.evaluate (`window.receiveEvent ("midiIn", { message: 0x903c64 }); 1`);
     await sleep (50);

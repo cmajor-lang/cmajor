@@ -55,6 +55,10 @@ class DalekView extends HTMLElement
                 color: white;
                 display: block;
                 padding: 1rem;
+
+                /* Stops touch-screen browsers flashing a highlight over whatever element
+                   handles a tap */
+                -webkit-tap-highlight-color: transparent;
             }
 
             .ringmod-main * {

@@ -56,6 +56,10 @@ class DemoView extends HTMLElement
                 height: 100%;
                 padding: 10px;
                 overflow: auto;
+
+                /* Stops touch-screen browsers flashing a highlight over whatever element
+                   handles a tap */
+                -webkit-tap-highlight-color: transparent;
             }
 
             .param {

@@ -654,6 +654,9 @@ class DrumMachineView extends HTMLElement
                 outline: none;
                 user-select: none;
                 -webkit-user-select: none;
+                /* Stops touch-screen browsers flashing a highlight over whatever element
+                   handles a tap */
+                -webkit-tap-highlight-color: transparent;
                 background: radial-gradient(ellipse at 50% 40%, #4a4845 0%, #262523 55%, #121211 100%);
             }
 

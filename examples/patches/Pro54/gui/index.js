@@ -685,6 +685,9 @@ class Pro54PatchView extends HTMLElement
 :host {
   background-color: black;
   position: relative;
+
+  /* Stops touch-screen browsers flashing a highlight over whatever element handles a tap */
+  -webkit-tap-highlight-color: transparent;
 }
 
 #main {

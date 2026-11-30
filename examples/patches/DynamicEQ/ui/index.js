@@ -1564,6 +1564,10 @@ class DynamicEQView extends HTMLElement
                 user-select: none;
                 -webkit-user-select: none;
                 overflow: hidden;
+
+                /* Stops touch-screen browsers flashing a highlight over whatever element
+                   handles a tap */
+                -webkit-tap-highlight-color: transparent;
             }
 
             * { box-sizing: border-box; }

@@ -626,6 +626,10 @@ class EchoCanyonView extends HTMLElement
                 height: 100%;
                 user-select: none;
                 -webkit-user-select: none;
+
+                /* Stops touch-screen browsers flashing a highlight over whatever element
+                   handles a tap */
+                -webkit-tap-highlight-color: transparent;
             }
 
             @media (prefers-color-scheme: dark) {
