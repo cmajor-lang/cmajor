@@ -442,19 +442,22 @@ initialisePatch();
                     std::unique_lock<std::mutex> l (instance.callMutex);
                     std::condition_variable callHappened;
                     std::string result;
+                    bool finished = false;
 
                     choc::messageloop::postMessage ([&]
                     {
-                        instance.webview->evaluateJavascript (script, [this, &callHappened, &result]
+                        instance.webview->evaluateJavascript (script, [this, &callHappened, &result, &finished]
                                                                       (const std::string&, const choc::value::ValueView& value)
                         {
                             std::unique_lock<std::mutex> guard (instance.callMutex);
                             result = value.toString();
+                            finished = true;
                             callHappened.notify_all();
                         });
                     });
 
-                    callHappened.wait (l);
+                    // guard against spurious wakeups
+                    callHappened.wait (l, [&] { return finished; });
                     return choc::json::parseValue (result);
                 }
 
@@ -498,26 +501,53 @@ initialisePatch();
                 });
             }
 
+            /// Runs f on the message thread and blocks until it has called the `done`
+            /// function it is given. The caller doesn't return before f has itself
+            /// returned, even if f calls done synchronously (e.g. on Linux, choc's
+            /// WebView calls webviewIsReady from inside its constructor), because
+            /// f and its captures live on this caller's stack. The completion state is
+            /// shared, so a late or repeated call to done is harmless.
             template <typename F>
             static void performOnMessageThread (F&& f)
             {
-                std::condition_variable cv;
-                std::mutex m;
-
-                std::unique_lock<std::mutex> lock (m);
-
-                choc::messageloop::postMessage ([&]
+                struct State
                 {
-                    auto done = [&]
-                    {
-                        std::unique_lock<std::mutex> l (m);
-                        cv.notify_all();
-                    };
+                    std::mutex mutex;
+                    std::condition_variable finishedCondition;
+                    bool callbackRunning = true, doneRequested = false, finished = false;
 
+                    void markFinished()
+                    {
+                        finished = true;
+                        finishedCondition.notify_all();
+                    }
+                };
+
+                auto state = std::make_shared<State>();
+
+                std::function<void()> done = [state]
+                {
+                    std::unique_lock<std::mutex> l (state->mutex);
+
+                    if (state->callbackRunning)
+                        state->doneRequested = true;
+                    else
+                        state->markFinished();
+                };
+
+                choc::messageloop::postMessage ([&f, state, done]
+                {
                     f (done);
+
+                    std::unique_lock<std::mutex> l (state->mutex);
+                    state->callbackRunning = false;
+
+                    if (state->doneRequested)
+                        state->markFinished();
                 });
 
-                cv.wait (lock);
+                std::unique_lock<std::mutex> lock (state->mutex);
+                state->finishedCondition.wait (lock, [&] { return state->finished; });
             }
 
             //==============================================================================
