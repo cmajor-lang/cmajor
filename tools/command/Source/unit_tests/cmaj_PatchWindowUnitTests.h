@@ -222,19 +222,7 @@ struct TestWindow
     std::unique_ptr<PatchWindow> window = std::make_unique<PatchWindow> (choc::value::Value(), BuildSettings());
 };
 
-/// The size of the page in a view, as "WxH"
-static std::string getViewPageSize (PatchWebView& view, const std::string& expected)
-{
-    // (keeps asking until it matches, as the window may not have been laid out yet)
-    auto size = waitForJavascriptString (view, "(window.innerWidth + 'x' + window.innerHeight) === '"
-                                                 + expected + "' ? '" + expected + "' : ''", 3000);
-
-    if (size.empty())
-        size = waitForJavascriptString (view, "window.innerWidth + 'x' + window.innerHeight", 3000);
-
-    return size;
-}
-
+/// Checks the size of the page in a view, given as "WxH".
 /// Window sizes depend on the platform's idea of a window's frame and scale, so the
 /// sizes are only checked on macOS, where a window's bounds are its content area.
 static void checkViewPageSize ([[maybe_unused]] choc::test::TestProgress& progress,
@@ -242,7 +230,14 @@ static void checkViewPageSize ([[maybe_unused]] choc::test::TestProgress& progre
                                [[maybe_unused]] const std::string& expected)
 {
    #if CHOC_OSX
-    CHOC_EXPECT_EQ (getViewPageSize (view, expected), expected);
+    // (keeps asking until it matches, as the window may not have been laid out yet)
+    auto size = waitForJavascriptString (view, "(window.innerWidth + 'x' + window.innerHeight) === '"
+                                                 + expected + "' ? '" + expected + "' : ''", 3000);
+
+    if (size.empty())
+        size = waitForJavascriptString (view, "window.innerWidth + 'x' + window.innerHeight", 3000);
+
+    CHOC_EXPECT_EQ (size, expected);
    #endif
 }
 
