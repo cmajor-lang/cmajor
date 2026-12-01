@@ -51,7 +51,6 @@
 #include "cmaj_CloneGraphNodes.h"
 #include "cmaj_BinaryModuleFormat.h"
 #include "cmaj_MergeDuplicateNamespaces.h"
-#include "cmaj_ObfuscateNames.h"
 #include "cmaj_DetermineFunctionAliasStatus.h"
 #include "cmaj_MakeUnwrittenVariablesConst.h"
 #include "cmaj_AddFallbackIntrinsics.h"

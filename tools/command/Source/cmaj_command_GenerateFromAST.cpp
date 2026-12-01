@@ -110,11 +110,10 @@ void generateJSONSyntaxTree (const std::string& outputFile, const std::vector<st
 //==============================================================================
 void generateBinaryModule (const std::string& outputFile, const std::vector<std::string>& sourceFiles, bool shouldObfuscate)
 {
+    (void) shouldObfuscate;
+
     cmaj::AST::Program program;
     buildProgram (program, sourceFiles, true);
-
-    if (shouldObfuscate)
-        cmaj::transformations::obfuscateNames (program);
 
     cmaj::AST::ObjectRefVector<cmaj::AST::ModuleBase> modules;
 
