@@ -1,0 +1,232 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>WAM tests</title>
+</head>
+<body>
+<!--
+  A minimal WAM host for ../test-wam.mjs: it loads the WamProbe patch, generated with
+  `cmaj generate --target=wam` into /wam/WamProbe, and sends it MIDI and parameter automation the
+  way any WAM host does, with scheduleEvents(). The probe's output says what reached the patch,
+  and when: channel 0 is the number of note-ons so far, channel 1 the last note number, and
+  channel 3 the value of its "level" parameter. Channel 2 is a copy of its audio input.
+-->
+<script type="module">
+import { initializeWamHost } from "/wam/WamProbe/sdk/index.js";
+import ProbeModule from "/wam/WamProbe/index.js";
+
+const sampleRate = 44100, blockSize = 128;
+const initialLevel = 20;
+
+/// notes: [{ time, note }], with times in seconds. Each gets a note-on, and a note-off 10ms later.
+function scheduleNotes (audioNode, notes)
+{
+  for (const { time, note } of notes)
+    audioNode.scheduleEvents ({ type: "wam-midi", time,              data: { bytes: [0x90, note, 100] } },
+                              { type: "wam-midi", time: time + 0.01, data: { bytes: [0x80, note, 0] } });
+}
+
+/// automation: [{ time, value }] for the level parameter
+function scheduleAutomation (audioNode, automation)
+{
+  for (const { time, value } of automation)
+    audioNode.scheduleEvents ({ type: "wam-automation", time, data: { id: "level", value, normalized: false } });
+}
+
+/// Loads the probe into a context. With takeEventHandler, something else has claimed the WAM
+/// processor's event handler first, so the wrapper can't connect to it.
+async function loadProbe (context, { takeEventHandler = false } = {})
+{
+  const [hostGroupId] = await initializeWamHost (context);
+
+  if (takeEventHandler)
+  {
+    // (runs in the AudioWorkletGlobalScope that the WAM SDK has just set up, and claims the
+    // handleEvent slot of every WAM processor that's created after it)
+    const code = `{
+      const env = globalThis.webAudioModules;
+      const addWam = env.addWam.bind (env);
+      env.addWam = (wam) => { addWam (wam); if ("handleEvent" in wam) wam.handleEvent = () => {}; };
+    }`;
+
+    await context.audioWorklet.addModule ("data:text/javascript," + encodeURIComponent (code));
+  }
+
+  return ProbeModule.createInstance (hostGroupId, context);
+}
+
+/// A different value for every frame, to feed into the probe's audio input
+const getTestSignal = (frame) => (frame % 1000) / 1000;
+
+/// What the level parameter ought to be at each frame: the WAM automates an AudioParam, which this
+/// renders the same automation on, and the patch should get its value at the end of each block at
+/// the start of the next
+async function renderExpectedLevels (automation, parameterType, numFrames)
+{
+  const context = new OfflineAudioContext (1, numFrames, sampleRate);
+  const source = new ConstantSourceNode (context, { offset: initialLevel });
+
+  for (const { time, value } of automation)
+  {
+    if (parameterType === "float")
+      source.offset.linearRampToValueAtTime (value, time);
+    else
+      source.offset.setValueAtTime (value, time);
+  }
+
+  source.connect (context.destination);
+  source.start (0);
+  const levels = (await context.startRendering()).getChannelData (0);
+
+  return Float32Array.from (levels, (_, frame) =>
+  {
+    const blockStart = frame - frame % blockSize;
+    return blockStart === 0 ? initialLevel : levels[blockStart - 1];
+  });
+}
+
+/// The frames at which the note-on count first reached 1, 2, 3..., the last note number seen,
+/// and the frames where the audio or level that came out didn't match what was expected
+function readProbe (buffer, expectedLevels)
+{
+  const counts = buffer.getChannelData (0), notes = buffer.getChannelData (1);
+  const audio = buffer.getChannelData (2), levels = buffer.getChannelData (3);
+  const noteOnFrames = [], wrongAudioFrames = [], wrongLevels = [];
+  let numWrongLevels = 0;
+
+  for (let i = 0; i < counts.length; ++i)
+  {
+    while (counts[i] > noteOnFrames.length)
+      noteOnFrames.push (i);
+
+    if (audio[i] !== Math.fround (getTestSignal (i)) && wrongAudioFrames.length < 10)
+      wrongAudioFrames.push (i);
+
+    if (levels[i] !== expectedLevels[i] && numWrongLevels++ < 5)
+      wrongLevels.push (`frame ${i}: ${levels[i]} instead of ${expectedLevels[i]}`);
+  }
+
+  return { noteOnFrames, noteOnCount: counts[counts.length - 1], lastNote: notes[notes.length - 1], wrongAudioFrames,
+           numWrongLevels, wrongLevels, finalLevel: levels[levels.length - 1] };
+}
+
+/// Renders the probe with an OfflineAudioContext, with notes and automation scheduled before the
+/// render starts, and getTestSignal() going into its audio input
+window.renderOffline = async (notes, automation, seconds = 1) =>
+{
+  const numFrames = Math.round (sampleRate * seconds);
+  const context = new OfflineAudioContext (4, numFrames, sampleRate);
+  const plugin = await loadProbe (context);
+  plugin.audioNode.connect (context.destination);
+
+  const signal = context.createBuffer (1, numFrames, sampleRate);
+  signal.getChannelData (0).forEach ((_, i, data) => data[i] = getTestSignal (i));
+  const source = context.createBufferSource();
+  source.buffer = signal;
+  source.connect (plugin.audioNode);
+  source.start (0);
+
+  scheduleNotes (plugin.audioNode, notes);
+  scheduleAutomation (plugin.audioNode, automation);
+
+  // (scheduleEvents() posts the events to the WAM's processor, and startRendering() doesn't wait
+  // for them to arrive: any that haven't when it starts wait until the render's over. So, like
+  // any host that renders offline, this waits for a reply from the processor first, which comes
+  // after it has handled everything sent to it before)
+  await plugin.audioNode.getCompensationDelay();
+
+  const parameterType = (await plugin.audioNode.getParameterInfo ("level")).level.type;
+  const expectedLevels = await renderExpectedLevels (automation, parameterType, numFrames);
+  return readProbe (await context.startRendering(), expectedLevels);
+};
+
+/// Plays the probe in a running AudioContext, sends it notes and automation, and returns what
+/// reached the patch, and what the patch connection's listeners saw
+window.playRealtime = async (notes, automation, { takeEventHandler = false } = {}) =>
+{
+  const context = new AudioContext ({ sampleRate });
+
+  try
+  {
+    await context.resume();
+    const plugin = await loadProbe (context, { takeEventHandler });
+    const connection = plugin.patchConnection;
+
+    const splitter = context.createChannelSplitter (4);
+    const countAnalyser = context.createAnalyser(), levelAnalyser = context.createAnalyser();
+    const silence = context.createGain();
+    silence.gain.value = 0;
+    plugin.audioNode.connect (splitter);
+    splitter.connect (countAnalyser, 0);
+    splitter.connect (levelAnalyser, 3);
+    plugin.audioNode.connect (silence).connect (context.destination);
+
+    const midiEndpointID = connection.inputEndpoints.find (e => e.purpose === "midi in").endpointID;
+    const heardByListeners = [], levelsHeard = [];
+    connection.addEndpointListener (midiEndpointID, (event) => heardByListeners.push (event?.message));
+    connection.addParameterListener ("level", (value) => levelsHeard.push (value));
+
+    // (a listener that's removed straight away: the worklet mustn't send it anything after that)
+    const removedListener = () => {};
+    connection.addEndpointListener (midiEndpointID, removedListener);
+    const removedListenerID = removedListener["cmaj_endpointListenerID_" + midiEndpointID];
+    connection.removeEndpointListener (midiEndpointID, removedListener);
+
+    let messagesForRemovedListener = 0;
+    connection.audioNode.port.addEventListener ("message", (e) => { if (e.data?.payload?.type === removedListenerID) ++messagesForRemovedListener; });
+
+    const readLast = (analyser) =>
+    {
+      const data = new Float32Array (analyser.fftSize);
+      analyser.getFloatTimeDomainData (data);
+      return data[data.length - 1];
+    };
+
+    const start = context.currentTime + 0.1;
+    scheduleNotes (plugin.audioNode, notes.map (n => ({ ...n, time: start + n.time })));
+    scheduleAutomation (plugin.audioNode, automation.map (a => ({ ...a, time: start + a.time })));
+
+    // (wait until everything should have arrived, then a bit longer, for any duplicates)
+    const finalLevel = automation.length ? automation[automation.length - 1].value : initialLevel;
+    const deadline = performance.now() + 3000;
+
+    while ((readLast (countAnalyser) < notes.length || readLast (levelAnalyser) !== finalLevel) && performance.now() < deadline)
+      await new Promise (r => setTimeout (r, 20));
+
+    await new Promise (r => setTimeout (r, 300));
+
+    // (asking again says whether the worklet is taking the MIDI from the WAM's processor)
+    const isConnectedToWamProcessor = await connection.connectToWamProcessor ({ moduleId: plugin.moduleId, instanceId: plugin.instanceId,
+                                                                                midiInputEndpointID: midiEndpointID });
+
+    return { noteOnCount: readLast (countAnalyser), level: readLast (levelAnalyser), heardByListeners, levelsHeard,
+             messagesForRemovedListener, isConnectedToWamProcessor };
+  }
+  finally
+  {
+    await context.close();
+  }
+};
+
+/// Asks the patch connection to connect to a WAM processor that doesn't exist
+window.connectToMissingWamProcessor = async () =>
+{
+  const context = new AudioContext ({ sampleRate });
+
+  try
+  {
+    const plugin = await loadProbe (context);
+    return await plugin.patchConnection.connectToWamProcessor ({ moduleId: "no-such-module", instanceId: "no-such-instance",
+                                                                 midiInputEndpointID: "midiIn" });
+  }
+  finally
+  {
+    await context.close();
+  }
+};
+
+window.ready = true;
+</script>
+</body>
+</html>

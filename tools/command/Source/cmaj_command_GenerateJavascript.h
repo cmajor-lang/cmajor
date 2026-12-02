@@ -392,7 +392,7 @@ class CmajNode extends CompositeAudioNode
     super (context, options);
   }
 
-  setup (patchConnection, paramManagerNode)
+  setup (patchConnection, paramManagerNode, isConnectedToWamProcessor)
   {
     this.patchConnection = patchConnection;
 
@@ -411,13 +411,35 @@ class CmajNode extends CompositeAudioNode
 
     const midiEndpointID = getInputWithPurpose ("midi in");
 
-    if (midiEndpointID)
+    // (if the worklet can't take the MIDI from the ParamMgr's processor, it's forwarded from here)
+    if (midiEndpointID && ! isConnectedToWamProcessor)
     {
       this._wamNode.addEventListener('wam-midi', ({ detail }) =>
       {
         this.patchConnection.sendMIDIInputEvent (midiEndpointID, detail.data.bytes[2] | (detail.data.bytes[1] << 8) | (detail.data.bytes[0] << 16));
       });
     }
+  }
+
+  // ParamMgrNode.scheduleEvents() applies wam-automation events to its parameters straight away,
+  // and also sends them to its processor, which passes each one back when it's due, and then it
+  // gets applied again: that inserts another copy into the parameter's automation at whatever
+  // point it has got to, which changes the ramps, differently each time. So the automation is
+  // applied here, and only the other events go to the processor.
+  scheduleEvents (...events)
+  {
+    const otherEvents = [];
+
+    for (const event of events)
+    {
+      if (event?.type === "wam-automation")
+        this._wamNode.scheduleAutomation (event);
+      else
+        otherEvents.push (event);
+    }
+
+    if (otherEvents.length > 0)
+      this._wamNode.scheduleEvents (...otherEvents);
   }
 
   getState()
@@ -444,7 +466,17 @@ export default class CmajModule extends WebAudioModule
 
     const paramMgrNode = await ParamMgrFactory.create(this, this.buildParameterConfig());
 
-    node.setup (this.patchConnection, paramMgrNode);
+    // The worklet takes the MIDI and parameter values straight from the ParamMgr's processor on
+    // the audio thread if it can, because forwarding them from the main thread adds latency, and
+    // doesn't work at all when an OfflineAudioContext is rendering, as the main thread doesn't get
+    // a turn until the render has finished.
+    const midiInputEndpointID = this.patchConnection.inputEndpoints.find (({ purpose }) => purpose === "midi in")?.endpointID;
+
+    this.isConnectedToWamProcessor = await this.patchConnection.connectToWamProcessor ({ moduleId: this.moduleId,
+                                                                                        instanceId: this.instanceId,
+                                                                                        midiInputEndpointID });
+
+    node.setup (this.patchConnection, paramMgrNode, this.isConnectedToWamProcessor);
 
     return node;
   }
@@ -498,6 +530,8 @@ export default class CmajModule extends WebAudioModule
       // without subtracting anything, so that's given with the offset already removed.
       const offset = Math.max (0, minValue);
 
+      // N.B. the worklet relies on the WAM's parameters having the same IDs and values as the
+      // patch's when it takes their values from the ParamMgr's processor
       paramsConfig[endpoint.endpointID] = { defaultValue, minValue, maxValue };
 
       internalParamsConfig[endpoint.endpointID] =
@@ -505,7 +539,13 @@ export default class CmajModule extends WebAudioModule
         defaultValue: defaultValue - offset,
         minValue,
         maxValue,
-        onChange: (value) => { this.patchConnection.sendEventOrValue (endpoint.endpointID, value + offset); }
+        // (the ParamMgr polls for changes on the main thread to call this, which is only needed
+        // if the worklet couldn't connect to its processor to take the values from there)
+        onChange: (value) =>
+        {
+          if (! this.isConnectedToWamProcessor)
+            this.patchConnection.sendEventOrValue (endpoint.endpointID, value + offset);
+        }
       };
     });
 

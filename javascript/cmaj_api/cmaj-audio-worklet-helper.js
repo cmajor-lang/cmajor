@@ -229,6 +229,189 @@ function registerWorkletProcessor (workletName, CmajorClass, hostDescription)
         };
     }
 
+    /** @param {any} event - a WAM event @returns {number | undefined} the packed short MIDI message, if it's a wam-midi event */
+    function getShortMIDIMessageFromWamEvent (event)
+    {
+        if (event?.type !== "wam-midi")
+            return undefined;
+
+        const bytes = event.data?.bytes;
+
+        if (! bytes?.length)
+            return undefined;
+
+        return (bytes[0] << 16) | ((bytes[1] ?? 0) << 8) | (bytes[2] ?? 0);
+    }
+
+    /** Connects to the processor of a Web Audio Module's ParamMgr node, which runs in this same
+     *  AudioWorkletGlobalScope (the WAM SDK keeps each one in its module's scope), to take the
+     *  MIDI events that the WAM is sent, and the values of its parameters, on the audio thread.
+     *
+     *  The ParamMgr node passes events and parameter changes on to the main thread too (the latter
+     *  by polling them with a timer), but forwarding them from there means that they arrive some
+     *  time later, and while an OfflineAudioContext is rendering, they don't arrive until the
+     *  render has finished, as the main thread doesn't get a turn.
+     *
+     *  forEachEventDue() takes each event that's due in a block from the WAM processor's queue
+     *  before that processor dispatches it, so that it can be applied on the right frame. Events
+     *  that it misses (e.g. ones that were already late when they reached the queue) reach the
+     *  handler that this attaches to the WAM processor, and are applied at the next block's start.
+     *  Either way, each one is used once, whichever processor runs first in a block.
+     *
+     *  forEachParameterChange() gives the parameters whose values have changed, as they were at
+     *  the end of the previous block (which the WAM processor's process() records, and this keeps
+     *  a copy of when it calls unlock()). The previous block's are used whichever processor runs
+     *  first in a block, so that the result doesn't depend on that. This relies on the WAM's
+     *  parameters having the same IDs and values as the patch's (see buildParameterConfig() in the
+     *  WAM wrapper), so a parameter mapping set with setParamsMapping() isn't applied.
+     *
+     *  @param {string} moduleId - the WAM's module ID
+     *  @param {string} instanceId - the WAM's instance ID
+     *  @param {any} owner - the processor that the connection is for
+     *  @param {number} sampleRate
+     *  @param {string[]} parameterIDs - the patch's parameters
+     *  @param {() => number} getCurrentFrame - the frame at the start of the current block
+     *  @returns {{ forEachEventDue: (blockStartFrame: number, numFrames: number, handleMessage: (frame: number, message: number) => void) => void,
+     *              forEachParameterChange: (blockStartFrame: number, numFrames: number, handleChange: (endpointID: string, value: number) => void) => void } | undefined}
+     *           the connection, or undefined if the WAM processor can't be found, or something else
+     *           has already taken its event handler
+     */
+    function connectToWamProcessor (moduleId, instanceId, owner, sampleRate, parameterIDs, getCurrentFrame)
+    {
+        if (! moduleId || ! instanceId)
+            return undefined;
+
+        const webAudioModules = /** @type {any} */ (globalThis).webAudioModules;
+        const wamProcessor = webAudioModules?.getModuleScope?.(moduleId)?.paramMgrProcessors?.[instanceId];
+
+        if (! wamProcessor)
+            return undefined;
+
+        if (wamProcessor.handleEvent)
+            return wamProcessor.handleEvent.cmajorOwner === owner ? wamProcessor.handleEvent.cmajorConnection : undefined;
+
+        const eventsTaken = new WeakSet();
+        /** @type {number[]} */
+        const lateMessages = [];
+
+        const handleEvent = /** @type {any} */ ((/** @type {any} */ event) =>
+        {
+            if (event && typeof event === "object" && ! eventsTaken.has (event))
+            {
+                eventsTaken.add (event);
+                const message = getShortMIDIMessageFromWamEvent (event);
+
+                if (message !== undefined)
+                    lateMessages.push (message);
+            }
+        });
+
+        const connection =
+        {
+            forEachEventDue (/** @type {number} */ blockStartFrame, /** @type {number} */ numFrames,
+                             /** @type {(frame: number, message: number) => void} */ handleMessage)
+            {
+                for (const message of lateMessages)
+                    handleMessage (0, message);
+
+                lateMessages.length = 0;
+
+                // (the queue is sorted by time: see ParamMgrProcessor.scheduleEvents())
+                const queue = wamProcessor.eventQueue;
+
+                if (! Array.isArray (queue))
+                    return;
+
+                for (const event of queue)
+                {
+                    const frame = event?.time ? Math.round (event.time * sampleRate) - blockStartFrame : 0;
+
+                    if (frame >= numFrames)
+                        break;
+
+                    if (! event || typeof event !== "object" || eventsTaken.has (event))
+                        continue;
+
+                    eventsTaken.add (event);
+                    const message = getShortMIDIMessageFromWamEvent (event);
+
+                    if (message !== undefined)
+                        handleMessage (Math.max (0, frame), message);
+                }
+            },
+
+            forEachParameterChange (/** @type {number} */ blockStartFrame, /** @type {number} */ numFrames,
+                                    /** @type {(endpointID: string, value: number) => void} */ handleChange)
+            {
+                let values = undefined;
+
+                if (snapshots)
+                {
+                    const previousBlock = blockStartFrame - numFrames;
+                    values = snapshots.find (s => s.frame === previousBlock)?.values;
+                }
+                else
+                {
+                    values = wamParameterIDs.map (id => wamProcessor.paramsValues[id]);
+                }
+
+                if (! values)
+                    return;
+
+                for (let i = 0; i < wamParameterIDs.length; ++i)
+                {
+                    const value = values[i];
+
+                    if (value !== lastValues[i] && typeof value === "number" && ! isNaN (value))
+                    {
+                        lastValues[i] = value;
+                        handleChange (wamParameterIDs[i], value);
+                    }
+                }
+            }
+        };
+
+        const paramsValues = wamProcessor.paramsValues ?? {};
+        const wamParameterIDs = parameterIDs.filter ((id) => typeof paramsValues[id] === "number");
+
+        // (the values that the WAM's parameters had when this connected, so that only changes after that are passed on)
+        const lastValues = new Float64Array (wamParameterIDs.map ((id) => paramsValues[id]));
+
+        // (copies of the values at the end of the last two blocks that the WAM processor has run)
+        /** @type {{ frame: number, values: Float64Array }[] | undefined} */
+        let snapshots = undefined;
+
+        if (typeof wamProcessor.unlock === "function" && wamParameterIDs.length > 0)
+        {
+            const s = [{ frame: -1, values: new Float64Array (wamParameterIDs.length) },
+                       { frame: -1, values: new Float64Array (wamParameterIDs.length) }];
+            let latest = 0;
+            const unlock = wamProcessor.unlock;
+
+            wamProcessor.unlock = function()
+            {
+                unlock.call (wamProcessor);
+
+                const frame = getCurrentFrame();
+
+                if (s[latest].frame !== frame)
+                    latest ^= 1;
+
+                s[latest].frame = frame;
+
+                for (let i = 0; i < wamParameterIDs.length; ++i)
+                    s[latest].values[i] = wamProcessor.paramsValues[wamParameterIDs[i]];
+            };
+
+            snapshots = s;
+        }
+
+        handleEvent.cmajorOwner = owner;
+        handleEvent.cmajorConnection = connection;
+        wamProcessor.handleEvent = handleEvent;
+        return connection;
+    }
+
     // @ts-ignore - AudioWorkletProcessor is a global in the AudioWorklet context
     const AudioWorkletProcessorBase = /** @type {any} */ (typeof AudioWorkletProcessor !== "undefined" ? AudioWorkletProcessor : class {});
 
@@ -333,6 +516,28 @@ function registerWorkletProcessor (workletName, CmajorClass, hostDescription)
                 const inputEventListeners = makeEndpointListenerMap (eventInputs);
                 const outputEventListeners = makeEndpointListenerMap (eventOutputs);
 
+                /** Sends an event or value to an input that isn't a parameter, and tells its listeners
+                 *  @param {string} endpointID @param {any} value @returns {boolean} false if there's no such input */
+                const sendToOtherInput = (endpointID, value) =>
+                {
+                    const inputEndpoint = otherInputEndpointsMap[endpointID];
+
+                    if (! inputEndpoint)
+                        return false;
+
+                    inputEndpoint.update (value);
+
+                    for (const { replyType } of inputEventListeners[endpointID] ?? [])
+                    {
+                        this.sendPatchMessage ({
+                            type: replyType,
+                            message: inputEndpoint.cachedValue,
+                        });
+                    }
+
+                    return true;
+                };
+
                 this.consumeOutputEvents = makeConsumeOutputEvents ({
                     eventOutputs,
                     wrapper,
@@ -354,11 +559,96 @@ function registerWorkletProcessor (workletName, CmajorClass, hostDescription)
                 const prepareInputFrames = makeInputStreamEndpointHandler (wrapper);
                 const processOutputFrames = makeOutputStreamEndpointHandler (wrapper);
 
+                const renderFrames = (/** @type {Float32Array[]} */ input, /** @type {Float32Array[]} */ output,
+                                      /** @type {number} */ startFrame, /** @type {number} */ numFrames) =>
+                {
+                    if (startFrame === 0)
+                    {
+                        prepareInputFrames (input, numFrames);
+                        wrapper.advance (numFrames);
+                        processOutputFrames (output, numFrames);
+                    }
+                    else
+                    {
+                        prepareInputFrames (input?.map ((c) => c.subarray (startFrame)), numFrames);
+                        wrapper.advance (numFrames);
+                        processOutputFrames (output?.map ((c) => c.subarray (startFrame)), numFrames);
+                    }
+                };
+
+                /** set by a connect_wam_processor message
+                 *  @type {{ connection: NonNullable<ReturnType<typeof connectToWamProcessor>>, midiInputEndpointID: string | undefined } | undefined} */
+                let wamConnection = undefined;
+
+                // @ts-ignore - currentFrame is a global in the AudioWorklet context
+                const getCurrentFrame = () => /** @type {number} */ (typeof currentFrame !== "undefined" ? currentFrame : 0);
+
+                // (the parameter changes that come from a WAM are passed on to the main thread at
+                // most this often, rather than every block while one is being automated)
+                const framesPerParameterNotification = Math.round (this.workletSampleRate / 50);
+                /** @type {Map<string, number>} */
+                const parameterChangesToNotify = new Map();
+                let framesSinceParameterNotification = 0;
+
+                const applyWamParameterChanges = (/** @type {NonNullable<ReturnType<typeof connectToWamProcessor>>} */ connection) =>
+                {
+                    connection.forEachParameterChange (getCurrentFrame(), blockSize, (endpointID, value) =>
+                    {
+                        const parameter = parametersMap[endpointID];
+
+                        if (parameter)
+                        {
+                            const newValue = parameter.snapAndConstrainValue (value);
+                            parameter.update (newValue);
+                            parameterChangesToNotify.set (endpointID, newValue);
+                        }
+                    });
+
+                    framesSinceParameterNotification += blockSize;
+
+                    if (framesSinceParameterNotification >= framesPerParameterNotification && parameterChangesToNotify.size > 0)
+                    {
+                        for (const [endpointID, value] of parameterChangesToNotify)
+                            this.sendParameterValueChanged (endpointID, value);
+
+                        parameterChangesToNotify.clear();
+                        framesSinceParameterNotification = 0;
+                    }
+                };
+
                 this.processImpl = (/** @type {Float32Array[]} */ input, /** @type {Float32Array[]} */ output) =>
                 {
-                    prepareInputFrames (input, blockSize);
-                    wrapper.advance (blockSize);
-                    processOutputFrames (output, blockSize);
+                    if (! wamConnection)
+                    {
+                        renderFrames (input, output, 0, blockSize);
+                        return;
+                    }
+
+                    const { connection, midiInputEndpointID } = wamConnection;
+                    applyWamParameterChanges (connection);
+
+                    if (! midiInputEndpointID)
+                    {
+                        renderFrames (input, output, 0, blockSize);
+                        return;
+                    }
+
+                    // (renders up to the frame of each MIDI message that's due in this block before sending it)
+                    let framesDone = 0;
+
+                    connection.forEachEventDue (getCurrentFrame(), blockSize, (frame, message) =>
+                    {
+                        if (frame > framesDone)
+                        {
+                            renderFrames (input, output, framesDone, frame - framesDone);
+                            framesDone = frame;
+                        }
+
+                        sendToOtherInput (midiInputEndpointID, { message });
+                    });
+
+                    if (framesDone < blockSize)
+                        renderFrames (input, output, framesDone, blockSize - framesDone);
                 };
 
                 // N.B. the message port makes things straightforward, but it allocates (when sending + receiving).
@@ -425,25 +715,29 @@ function registerWorkletProcessor (workletName, CmajorClass, hostDescription)
                                 return;
                             }
 
-                            const inputEndpoint = otherInputEndpointsMap[endpointID];
-
-                            if (inputEndpoint)
-                            {
-                                inputEndpoint.update (msg.value);
-
-                                for (const { replyType } of inputEventListeners[endpointID] ?? [])
-                                {
-                                    this.sendPatchMessage ({
-                                        type: replyType,
-                                        message: inputEndpoint.cachedValue,
-                                    });
-                                }
-                            }
+                            sendToOtherInput (endpointID, msg.value);
                             break;
                         }
 
                         case "send_gesture_start": break;
                         case "send_gesture_end": break;
+
+                        case "connect_wam_processor":
+                        {
+                            const midiInputEndpointID = msg.midiInputEndpointID || undefined;
+                            const isValidMIDIInput = ! midiInputEndpointID || midiInputEndpointID in otherInputEndpointsMap;
+
+                            const connection = isValidMIDIInput
+                                                 ? connectToWamProcessor (msg.moduleId, msg.instanceId, this, this.workletSampleRate,
+                                                                          Object.keys (parametersMap), getCurrentFrame)
+                                                 : undefined;
+
+                            if (connection)
+                                wamConnection = { connection, midiInputEndpointID };
+
+                            this.sendPatchMessage ({ type: msg.replyType, message: { connected: !! connection } });
+                            break;
+                        }
 
                         case "req_full_state":
                             this.sendPatchMessage ({
@@ -501,7 +795,7 @@ function registerWorkletProcessor (workletName, CmajorClass, hostDescription)
                                 if (! listeners)
                                     return false;
 
-                                const index = listeners.indexOf (msg?.replyType);
+                                const index = listeners.findIndex ((/** @type {{replyType: string}} */ l) => l.replyType === msg?.replyType);
 
                                 if (index === -1)
                                     return false;
@@ -750,6 +1044,51 @@ export class AudioWorkletPatchConnection extends PatchConnection
             connectToAudioIn (audioContext, this.audioNode);
 
         this.audioNode.connect (audioContext.destination);
+    }
+
+    //==============================================================================
+    /**  For a Web Audio Module wrapper: asks the worklet to take the MIDI and parameter values
+     *   that the WAM is sent straight from the processor of the WAM's ParamMgr node, on the audio
+     *   thread. The MIDI goes to the given input, on the frame that each event's time says, and
+     *   the patch's parameters follow the WAM's parameters with the same IDs, at the start of each
+     *   block, with the values they had at the end of the one before.
+     *
+     *   Otherwise, a wrapper has to listen for MIDI and parameter changes on the ParamMgr node,
+     *   on the main thread, and forward them to the worklet from there, which adds latency, and
+     *   doesn't work at all when an OfflineAudioContext is rendering, as the main thread's event
+     *   loop doesn't get a turn until the render has finished. If this returns false, the wrapper
+     *   has to do that instead.
+     *
+     *   This must only be called once initialise() has completed successfully, and the ParamMgr
+     *   node has been created.
+     *
+     *   @param {Object} args
+     *   @param {string} args.moduleId - the WAM's module ID
+     *   @param {string} args.instanceId - the WAM's instance ID
+     *   @param {string} [args.midiInputEndpointID] - the input to send the MIDI to, if there is one
+     *   @param {number} [args.timeoutMilliseconds] - how long to wait for the worklet to reply
+     *   @returns {Promise<boolean>} true if the worklet is now taking the MIDI and parameter values
+     *                               from the WAM processor
+     */
+    async connectToWamProcessor ({ moduleId, instanceId, midiInputEndpointID, timeoutMilliseconds = 5000 })
+    {
+        const replyType = "wam_connection_response_" + (Math.floor (Math.random() * 100000000)).toString();
+
+        return new Promise ((/** @type {(connected: boolean) => void} */ resolve) =>
+        {
+            const finish = (/** @type {boolean} */ connected) =>
+            {
+                clearTimeout (timeout);
+                this.removeEventListener (replyType, listener);
+                resolve (connected);
+            };
+
+            const listener = (/** @type {any} */ message) => finish (message?.connected === true);
+            const timeout = setTimeout (() => finish (false), timeoutMilliseconds);
+
+            this.addEventListener (replyType, listener);
+            this.sendMessageToServer ({ type: "connect_wam_processor", moduleId, instanceId, midiInputEndpointID, replyType });
+        });
     }
 
     //==============================================================================

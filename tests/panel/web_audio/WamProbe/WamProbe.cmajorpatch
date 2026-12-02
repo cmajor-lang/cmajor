@@ -1,0 +1,12 @@
+{
+    "CmajorVersion":    1,
+    "ID":               "dev.cmajor.tests.wamprobe",
+    "version":          "1.0",
+    "name":             "WAM Probe",
+    "description":      "Reports the MIDI and parameter values it receives as audio, for the web audio tests",
+    "category":         "generator",
+    "manufacturer":     "Cmajor Software Ltd",
+    "isInstrument":     true,
+
+    "source":           "WamProbe.cmajor"
+}

@@ -1,0 +1,34 @@
+/**
+    Reports the MIDI and parameter values it receives as audio, so that a test can see exactly
+    what reached the patch, and on which frame: channel 0 is the number of note-ons received so
+    far, channel 1 the note number of the last one, and channel 3 the value of the level parameter.
+    Channel 2 is a copy of its audio input, to check that the audio isn't disturbed when a block
+    gets split up to deliver MIDI on the right frame.
+*/
+processor WamProbe  [[main]]
+{
+    input event std::midi::Message midiIn;
+    input stream float audioIn;
+    input value float level [[ name: "Level", min: 10, max: 110, init: 20 ]];
+    output stream float<4> out;
+
+    int noteOnCount, lastNote;
+
+    event midiIn (std::midi::Message message)
+    {
+        if (message.isNoteOn())
+        {
+            ++noteOnCount;
+            lastNote = message.getNoteNumber();
+        }
+    }
+
+    void main()
+    {
+        loop
+        {
+            out <- float<4> (float (noteOnCount), float (lastNote), audioIn, level);
+            advance();
+        }
+    }
+}
