@@ -26,14 +26,49 @@ import { PatchConnection } from "./cmaj-patch-connection.js"
 // N.B. code will be serialised to a string, so all `registerWorkletProcessor`s
 // dependencies must be self contained and not capture things in the outer scope
 /** @param {any} CmajorClass @param {string} workletName @param {string} hostDescription */
-async function serialiseWorkletProcessorFactoryToDataURI (CmajorClass, workletName, hostDescription)
+function serialiseWorkletProcessorFactory (CmajorClass, workletName, hostDescription)
 {
     const serialisedInvocation = `(${registerWorkletProcessor.toString()}) ("${workletName}", ${CmajorClass.toString()}, "${hostDescription}");`
+    return new Blob ([serialisedInvocation], { type: "text/javascript" });
+}
 
+/** @param {Blob} blob */
+async function convertBlobToDataURI (blob)
+{
     let reader = new FileReader();
-    reader.readAsDataURL (new Blob ([serialisedInvocation], { type: "text/javascript" }));
+    reader.readAsDataURL (blob);
 
     return await new Promise (res => { reader.onloadend = () => res (reader.result); });
+}
+
+/** Loads the serialised worklet code from a blob: URL, falling back to a data: URI.
+ *  Pages with a Content-Security-Policy often allow only one of these as a script
+ *  source (e.g. Discord Activities allow blob: but not data:), so both are tried.
+ *  @param {AudioContext} audioContext @param {Blob} workletCode
+ */
+async function addWorkletModule (audioContext, workletCode)
+{
+    const blobURL = URL.createObjectURL (workletCode);
+
+    try
+    {
+        await audioContext.audioWorklet.addModule (blobURL);
+    }
+    catch (blobError)
+    {
+        try
+        {
+            await audioContext.audioWorklet.addModule (await convertBlobToDataURI (workletCode));
+        }
+        catch
+        {
+            throw blobError;
+        }
+    }
+    finally
+    {
+        URL.revokeObjectURL (blobURL);
+    }
 }
 
 /** @param {string} workletName @param {any} CmajorClass @param {string} hostDescription */
@@ -946,8 +981,7 @@ export class AudioWorkletPatchConnection extends PatchConnection
                 this.rootResourcePath += "/../";
         }
 
-        const dataURI = await serialiseWorkletProcessorFactoryToDataURI (CmajorClass, workletName, hostDescription);
-        await audioContext.audioWorklet.addModule (dataURI);
+        await addWorkletModule (audioContext, serialiseWorkletProcessorFactory (CmajorClass, workletName, hostDescription));
 
         this.inputEndpoints = CmajorClass.prototype.getInputEndpoints();
         this.outputEndpoints = CmajorClass.prototype.getOutputEndpoints();
