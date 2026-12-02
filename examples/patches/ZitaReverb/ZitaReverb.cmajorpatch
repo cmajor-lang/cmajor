@@ -4,9 +4,17 @@
     "version":          "1.0",
     "name":             "Zita Reverb",
     "description":      "An implementation of the zita_rev1 reverb",
-    "category":         "generator",
+    "category":         "effect",
     "manufacturer":     "Cmajor Software Ltd",
     "isInstrument":     false,
 
-    "source":           "ZitaReverb.cmajor"
+    "source":           "ZitaReverb.cmajor",
+
+    "view":
+    {
+        "src":          "view/index.js",
+        "width":        960,
+        "height":       600,
+        "resizable":    true
+    }
 }
