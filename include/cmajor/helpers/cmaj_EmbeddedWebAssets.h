@@ -1274,7 +1274,7 @@ struct EmbeddedWebAssets
         "    /** @override @param {string} path @returns {string} */\n"
         "    getResourceAddress (path)\n"
         "    {\n"
-        "        return this.rootResourcePath + path;\n"
+        "        return this.rootResourcePath + (path.startsWith (\"/\") ? path.substr (1) : path);\n"
         "    }\n"
         "\n"
         "    /** Fetches a resource file from within the patch bundle.\n"
@@ -1283,7 +1283,7 @@ struct EmbeddedWebAssets
         "     */\n"
         "    async readResource (path)\n"
         "    {\n"
-        "        return fetch (path);\n"
+        "        return fetch (this.getResourceAddress (path));\n"
         "    }\n"
         "\n"
         "    /** Fetches an audio file from the patch bundle and decodes it into raw sample data.\n"
@@ -4680,7 +4680,7 @@ struct EmbeddedWebAssets
 
     static constexpr std::array files =
     {
-        File { "cmaj-audio-worklet-helper.js", std::string_view (cmajaudioworklethelper_js, 54021) },
+        File { "cmaj-audio-worklet-helper.js", std::string_view (cmajaudioworklethelper_js, 54091) },
         File { "cmaj-event-listener-list.js", std::string_view (cmajeventlistenerlist_js, 3983) },
         File { "cmaj-generic-patch-view.js", std::string_view (cmajgenericpatchview_js, 7277) },
         File { "cmaj-midi-helpers.js", std::string_view (cmajmidihelpers_js, 20748) },

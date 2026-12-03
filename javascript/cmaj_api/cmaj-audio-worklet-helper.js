@@ -1226,7 +1226,7 @@ export class AudioWorkletPatchConnection extends PatchConnection
     /** @override @param {string} path @returns {string} */
     getResourceAddress (path)
     {
-        return this.rootResourcePath + path;
+        return this.rootResourcePath + (path.startsWith ("/") ? path.substr (1) : path);
     }
 
     /** Fetches a resource file from within the patch bundle.
@@ -1235,7 +1235,7 @@ export class AudioWorkletPatchConnection extends PatchConnection
      */
     async readResource (path)
     {
-        return fetch (path);
+        return fetch (this.getResourceAddress (path));
     }
 
     /** Fetches an audio file from the patch bundle and decodes it into raw sample data.
