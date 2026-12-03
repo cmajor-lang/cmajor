@@ -346,6 +346,24 @@ static void performCommandLineTask (choc::ArgumentList& args)
 
 
 //==============================================================================
+/// Shells only expand a '~' at the start of a word, so in "--output=~/file" or
+/// "--output=name=~/file" it's left for us to replace with the home folder.
+static void expandHomeFolderInOptions ([[maybe_unused]] choc::ArgumentList& args)
+{
+   #if ! CHOC_WINDOWS
+    auto home = std::getenv ("HOME");
+
+    if (home == nullptr || *home == 0)
+        return;
+
+    for (auto& token : args.tokens)
+        if (choc::text::startsWith (token, "--"))
+            if (auto pos = token.find ("=~"); pos != std::string::npos)
+                if (pos + 2 == token.length() || token[pos + 2] == '/')
+                    token.replace (pos + 1, 1, home);
+   #endif
+}
+
 int main (int argc, char** argv)
 {
     try
@@ -353,6 +371,7 @@ int main (int argc, char** argv)
         choc::messageloop::initialise();
 
         choc::ArgumentList args (argc, argv);
+        expandHomeFolderInOptions (args);
         performCommandLineTask (args);
         return 0;
     }
