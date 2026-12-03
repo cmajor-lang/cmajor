@@ -10,6 +10,7 @@
     "isInstrument":     false,
 
     "source":           "reverb.cmajor",
+    "resources":        "impulse.wav",
 
     "view":
     {
