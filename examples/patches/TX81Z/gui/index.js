@@ -86,6 +86,7 @@ class TX81ZView extends HTMLElement
     {
         super();
         this.patchConnection = patchConnection;
+        this.hasOnscreenKeyboard = true; // this property tells hosts that they don't need to provide a keyboard
         this.controls = new Map();
         this.envelopeDisplays = [];
         this.carrierTags = [];

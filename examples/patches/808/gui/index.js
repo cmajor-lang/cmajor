@@ -45,6 +45,7 @@ class DrumMachineView extends HTMLElement
     {
         super();
         this.patchConnection = patchConnection;
+        this.hasOnscreenKeyboard = true; // this property tells hosts that they don't need to provide a keyboard
 
         this.knobValues = new Map (layout.knobs.map (k => [k.id, k.init]));
         this.pattern = new Array (tracks.length).fill (0);
