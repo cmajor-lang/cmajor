@@ -20,8 +20,7 @@
 
 #include "choc/audio/choc_MIDIFile.h"
 #include "choc/gui/choc_WebView.h"
-#include "choc/audio/io/choc_RenderingAudioMIDIPlayer.h"
-#include "../../../modules/playback/include/cmaj_PatchPlayer.h"
+#include "../../../modules/playback/include/cmaj_PatchRenderer.h"
 #include "../../../modules/playback/include/cmaj_AudioFileUtils.h"
 
 //==============================================================================
@@ -75,193 +74,85 @@ struct RenderOptions
 
 
 //==============================================================================
-struct RenderState
-{
-    RenderState (const RenderOptions& options,
-                 const choc::value::Value& engineOptions,
-                 cmaj::BuildSettings& buildSettings)
-      : patchPlayer (engineOptions, buildSettings, false)
-    {
-        auto audioOptions = options.audioOptions;
-        framesToRender = options.framesToRender;
-
-        if (! options.inputAudioFile.empty())
-        {
-            reader = cmaj::audio_utils::createFileReader (options.inputAudioFile);
-
-            if (reader == nullptr)
-                throw std::runtime_error ("Couldn't open input file");
-
-            auto numFrames = reader->getProperties().numFrames;
-            auto numChannels = reader->getProperties().numChannels;
-
-            audioOptions.sampleRate = static_cast<uint32_t> (reader->getProperties().sampleRate);
-            audioOptions.inputChannelCount = numChannels;
-
-            if (framesToRender == 0)
-                framesToRender = numFrames;
-        }
-
-        if (! options.inputMIDIFile.empty())
-        {
-            try
-            {
-                auto content = choc::file::loadFileAsString (options.inputMIDIFile);
-
-                choc::midi::File midi;
-                midi.load (content.data(), content.size());
-
-                inputMIDI = midi.toSequence();
-
-                if (framesToRender == 0 && ! inputMIDI.events.empty())
-                {
-                    auto midiLength = inputMIDI.events.back().timeStamp;
-                    framesToRender = std::max (framesToRender, static_cast<uint64_t> (midiLength * sampleRate));
-                }
-            }
-            catch (const std::exception& e)
-            {
-                throw std::runtime_error (e.what());
-            }
-        }
-
-        if (framesToRender <= 0)
-            throw std::runtime_error ("If no input file is provided, use --length=<numFrames> to specify the number of frames to render");
-
-        if (audioOptions.sampleRate == 0)
-            throw std::runtime_error ("If no input file is provided, use --rate=<rate> to specify the sample-rate");
-
-        sampleRate = static_cast<double> (audioOptions.sampleRate);
-
-        writer = cmaj::audio_utils::createFileWriter (options.outputAudioFile, sampleRate,
-                                                      audioOptions.outputChannelCount);
-
-        if (writer == nullptr)
-            throw std::runtime_error ("Couldn't open output file");
-
-        std::cout << "Rendering: " << options.patchFile << std::endl;
-
-        auto audioMIDIPlayer = std::make_shared<choc::audio::io::RenderingAudioMIDIPlayer> (audioOptions,
-            [this] (choc::buffer::ChannelArrayView<float> audioInput,
-                    std::vector<choc::midi::ShortMessage>& midiMessages,
-                    std::vector<uint32_t>& midiMessageTimes) -> bool
-            {
-                return this->provideInput (audioInput, midiMessages, midiMessageTimes);
-            },
-            [this] (const choc::buffer::ChannelArrayView<const float>& audioOutput) -> bool
-            {
-                return this->handleOutput (audioOutput);
-            });
-
-        patchPlayer.setAudioMIDIPlayer (audioMIDIPlayer);
-
-        patchPlayer.onStatusChange = [] (const cmaj::Patch::Status& s)
-        {
-            if (s.messageList.hasErrors())
-                throw std::runtime_error (s.messageList.toString());
-        };
-
-        if (! patchPlayer.loadPatch (options.patchFile, true))
-            throw std::runtime_error ("Could not load patch");
-
-        stopped = false;
-        patchPlayer.startPlayback();
-    }
-
-    bool provideInput (choc::buffer::ChannelArrayView<float> audioInput,
-                       std::vector<choc::midi::ShortMessage>& midiMessages,
-                       std::vector<uint32_t>& midiMessageTimes)
-    {
-        if (framesRendered >= framesToRender)
-        {
-            stopped = true;
-            return false;
-        }
-
-        if (reader != nullptr)
-        {
-            if (! reader->readFrames (framesRendered, audioInput))
-            {
-                std::cerr << "Failed to read from audio input" << std::endl;
-                stopped = true;
-                return false;
-            }
-        }
-        else
-        {
-            audioInput.clear();
-        }
-
-        for (auto& midiEvent : inputMIDIIterator.readNextEvents (audioInput.getNumFrames() / sampleRate))
-        {
-            if (midiEvent.message.isShortMessage())
-            {
-                midiMessages.emplace_back (midiEvent.message);
-                midiMessageTimes.push_back (static_cast<uint32_t> (static_cast<uint64_t> (midiEvent.timeStamp * sampleRate) - framesRendered));
-            }
-        }
-
-        return true;
-    }
-
-    bool handleOutput (const choc::buffer::ChannelArrayView<const float>& audioOutput)
-    {
-        auto numFrames = audioOutput.getNumFrames();
-
-        if (framesRendered + numFrames > framesToRender)
-            return handleOutput (audioOutput.getStart (static_cast<choc::buffer::FrameCount> (framesToRender - framesRendered)));
-
-        if (! writer->appendFrames (audioOutput))
-        {
-            std::cerr << "Failed to write to audio output" << std::endl;
-            stopped = true;
-            return false;
-        }
-
-        framesRendered += audioOutput.getNumFrames();
-        return true;
-    }
-
-    void waitTillComplete()
-    {
-        while (! stopped)
-            std::this_thread::sleep_for (std::chrono::milliseconds (10));
-    }
-
-    std::atomic<bool> stopped { true };
-    uint64_t framesToRender = 0, framesRendered = 0;
-    double sampleRate = 0;
-
-    cmaj::PatchPlayer patchPlayer;
-
-    std::unique_ptr<choc::audio::AudioFileReader> reader;
-    std::unique_ptr<choc::audio::AudioFileWriter> writer;
-
-    choc::midi::Sequence inputMIDI;
-    choc::midi::Sequence::Iterator inputMIDIIterator { inputMIDI };
-};
-
-
-//==============================================================================
 void render (choc::ArgumentList& args, const choc::value::Value& engineOptions, cmaj::BuildSettings& buildSettings)
 {
     RenderOptions options;
     options.parseArguments (args);
 
+    cmaj::PatchRenderer::Options renderOptions;
+    renderOptions.audioOptions = options.audioOptions;
+    renderOptions.framesToRender = options.framesToRender;
+
+    std::unique_ptr<choc::audio::AudioFileReader> reader;
+
+    if (! options.inputAudioFile.empty())
+    {
+        reader = cmaj::audio_utils::createFileReader (options.inputAudioFile);
+
+        if (reader == nullptr)
+            throw std::runtime_error ("Couldn't open input file");
+
+        renderOptions.audioOptions.sampleRate = static_cast<uint32_t> (reader->getProperties().sampleRate);
+        renderOptions.audioOptions.inputChannelCount = reader->getProperties().numChannels;
+
+        if (renderOptions.framesToRender == 0)
+            renderOptions.framesToRender = reader->getProperties().numFrames;
+
+        renderOptions.readInput = [&reader] (uint64_t startFrame, choc::buffer::ChannelArrayView<float> audioInput)
+        {
+            return reader->readFrames (startFrame, audioInput);
+        };
+    }
+
+    if (renderOptions.audioOptions.sampleRate == 0)
+        throw std::runtime_error ("If no input file is provided, use --rate=<rate> to specify the sample-rate");
+
+    if (! options.inputMIDIFile.empty())
+    {
+        auto content = choc::file::loadFileAsString (options.inputMIDIFile);
+
+        choc::midi::File midi;
+        midi.load (content.data(), content.size());
+        renderOptions.midiInput = midi.toSequence();
+
+        // (by default, render up to and including the frame of the last event)
+        if (renderOptions.framesToRender == 0 && ! renderOptions.midiInput.events.empty())
+            renderOptions.framesToRender = 1 + cmaj::PatchRenderer::getFrameForTime (renderOptions.midiInput.events.back().timeStamp,
+                                                                                     renderOptions.audioOptions.sampleRate);
+    }
+
+    if (renderOptions.framesToRender == 0)
+        throw std::runtime_error ("If no input file is provided, use --length=<numFrames> to specify the number of frames to render");
+
+    auto writer = cmaj::audio_utils::createFileWriter (options.outputAudioFile,
+                                                       static_cast<double> (renderOptions.audioOptions.sampleRate),
+                                                       renderOptions.audioOptions.outputChannelCount);
+
+    if (writer == nullptr)
+        throw std::runtime_error ("Couldn't open output file");
+
+    renderOptions.writeOutput = [&writer] (choc::buffer::ChannelArrayView<const float> audioOutput)
+    {
+        return writer->appendFrames (audioOutput);
+    };
+
+    cmaj::PatchManifest manifest;
+    manifest.createFileReaderFunctions (options.patchFile);
+
     choc::messageloop::initialise();
 
-    std::optional<std::exception> exceptionThrown;
+    std::optional<std::runtime_error> exceptionThrown;
 
     auto t = std::thread ([&]
     {
         try
         {
-            RenderState renderState (options, engineOptions, buildSettings);
-            renderState.waitTillComplete();
+            std::cout << "Rendering: " << options.patchFile << std::endl;
+            cmaj::PatchRenderer::render (std::move (manifest), engineOptions, buildSettings, std::move (renderOptions));
         }
         catch (const std::exception& e)
         {
-            exceptionThrown = e;
+            exceptionThrown = std::runtime_error (e.what());
         }
         catch (...)
         {

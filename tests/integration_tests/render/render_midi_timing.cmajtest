@@ -1,0 +1,134 @@
+//
+//     ,ad888ba,                              88
+//    d8"'    "8b
+//   d8            88,dba,,adba,   ,aPP8A.A8  88     The Cmajor Toolkit
+//   Y8,           88    88    88  88     88  88
+//    Y8a.   .a8P  88    88    88  88,   ,88  88     (C)2024 Cmajor Software Ltd
+//     '"Y888Y"'   88    88    88  '"8bbP"Y8  88     https://cmajor.dev
+//                                           ,88
+//                                        888P"
+//
+//  The Cmajor project is subject to commercial or open-source licensing.
+//  You may use it under the terms of the GPLv3 (see www.gnu.org/licenses), or
+//  visit https://cmajor.dev to learn about our commercial licence options.
+//
+//  CMAJOR IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL WARRANTIES, WHETHER
+//  EXPRESSED OR IMPLIED, INCLUDING MERCHANTABILITY AND FITNESS FOR PURPOSE, ARE
+//  DISCLAIMED.
+
+// These tests check that `cmaj render` delivers the messages of a MIDI file on the
+// right frames (see https://github.com/cmajor-lang/cmajor/issues/148). Each one plays
+// a MIDI file into MIDITimingProbe, which is given the frame each message should
+// arrive on through its expectedFrames external.
+//
+// The time bases used:
+//   48 kHz, 500 ticks/quarter, 500000 us/quarter:     1 tick = 1 ms = 48 frames
+//   65536 Hz, 16384 ticks/quarter, 250000 us/quarter: 1 tick = 1 frame, exact in binary
+//   48 kHz, 480 ticks/quarter, 10000 us/quarter:      1 tick = 1 frame, not exact
+
+## global
+
+// Writes 1 to its first channel on each frame while the messages arrive on the frames
+// in expectedFrames, in that order, and 0 on a frame where something went wrong. Then
+// its other channels say what:
+//   1, i, f    a message arrived, but message i was due on frame f (-1 if none is due)
+//   2, i, f    message i was due on frame f, and hasn't arrived
+// So a late message shows up as a 2 then a 1, and an early one as a 1 then a 2.
+processor MIDITimingProbe  [[ main ]]
+{
+    input event std::midi::Message midiIn;
+    output stream float<4> out;
+
+    external int[] expectedFrames;
+
+    int frame = 0, nextMessage = 0;
+    float<4> result = (1.0f, 0.0f, 0.0f, 0.0f);
+
+    float getExpectedFrame()   { return nextMessage < expectedFrames.size ? float (expectedFrames.at (nextMessage)) : -1.0f; }
+
+    event midiIn (std::midi::Message m)
+    {
+        if (nextMessage < expectedFrames.size && expectedFrames.at (nextMessage) == frame)
+            ++nextMessage;
+        else
+            result = float<4> (0.0f, 1.0f, float (nextMessage), getExpectedFrame());
+    }
+
+    void main()
+    {
+        loop
+        {
+            if (nextMessage < expectedFrames.size && expectedFrames.at (nextMessage) < frame)
+            {
+                result = float<4> (0.0f, 2.0f, float (nextMessage), getExpectedFrame());
+                ++nextMessage;
+            }
+
+            out <- result;
+            result = float<4> (1.0f, 0.0f, 0.0f, 0.0f);
+            ++frame;
+            advance();
+        }
+    }
+}
+
+## testRender ({ sampleRate: 48000, blockSize: 512, frames: 63488, outputChannels: 4, midi: { timeFormat: 500, tempo: 500000, events: [[16, [0x90, 10, 100]], [32, [0x90, 11, 100]], [48, [0x90, 12, 100]], [64, [0x90, 13, 100]], [96, [0x90, 14, 100]], [125, [0x90, 15, 100]], [128, [0x90, 16, 100]], [145, [0x90, 17, 100]], [192, [0x90, 18, 100]], [250, [0x90, 19, 100]], [333, [0x90, 20, 100]], [541, [0x90, 21, 100]], [600, [0x90, 22, 100]], [640, [0x90, 23, 100]], [700, [0x90, 24, 100]], [750, [0x90, 25, 100]], [875, [0x90, 26, 100]], [1000, [0x90, 27, 100]], [1024, [0x90, 28, 100]], [1280, [0x90, 29, 100]]] }, manifest: { externals: { "MIDITimingProbe::expectedFrames": [768, 1536, 2304, 3072, 4608, 6000, 6144, 6960, 9216, 12000, 15984, 25968, 28800, 30720, 33600, 36000, 42000, 48000, 49152, 61440] } } })
+
+## testRender ({ sampleRate: 48000, blockSize: 256, frames: 63488, outputChannels: 4, midi: { timeFormat: 500, tempo: 500000, events: [[16, [0x90, 10, 100]], [32, [0x90, 11, 100]], [48, [0x90, 12, 100]], [64, [0x90, 13, 100]], [96, [0x90, 14, 100]], [125, [0x90, 15, 100]], [128, [0x90, 16, 100]], [145, [0x90, 17, 100]], [192, [0x90, 18, 100]], [250, [0x90, 19, 100]], [333, [0x90, 20, 100]], [541, [0x90, 21, 100]], [600, [0x90, 22, 100]], [640, [0x90, 23, 100]], [700, [0x90, 24, 100]], [750, [0x90, 25, 100]], [875, [0x90, 26, 100]], [1000, [0x90, 27, 100]], [1024, [0x90, 28, 100]], [1280, [0x90, 29, 100]]] }, manifest: { externals: { "MIDITimingProbe::expectedFrames": [768, 1536, 2304, 3072, 4608, 6000, 6144, 6960, 9216, 12000, 15984, 25968, 28800, 30720, 33600, 36000, 42000, 48000, 49152, 61440] } } })
+
+## testRender ({ sampleRate: 48000, blockSize: 1000, frames: 63488, outputChannels: 4, midi: { timeFormat: 500, tempo: 500000, events: [[16, [0x90, 10, 100]], [32, [0x90, 11, 100]], [48, [0x90, 12, 100]], [64, [0x90, 13, 100]], [96, [0x90, 14, 100]], [125, [0x90, 15, 100]], [128, [0x90, 16, 100]], [145, [0x90, 17, 100]], [192, [0x90, 18, 100]], [250, [0x90, 19, 100]], [333, [0x90, 20, 100]], [541, [0x90, 21, 100]], [600, [0x90, 22, 100]], [640, [0x90, 23, 100]], [700, [0x90, 24, 100]], [750, [0x90, 25, 100]], [875, [0x90, 26, 100]], [1000, [0x90, 27, 100]], [1024, [0x90, 28, 100]], [1280, [0x90, 29, 100]]] }, manifest: { externals: { "MIDITimingProbe::expectedFrames": [768, 1536, 2304, 3072, 4608, 6000, 6144, 6960, 9216, 12000, 15984, 25968, 28800, 30720, 33600, 36000, 42000, 48000, 49152, 61440] } } })
+
+## testRender ({ sampleRate: 48000, blockSize: 512, frames: 63488, outputChannels: 4, midi: { timeFormat: 500, tempo: 500000, events: [[96, [0x80, 20, 0]], [100, [0x80, 21, 0]], [128, [0xb0, 20, 64]], [132, [0xb0, 21, 64]], [640, [0xc0, 20]], [644, [0xc0, 21]], [1024, [0xe0, 20, 64]], [1028, [0xe0, 21, 64]], [1280, [0xd0, 20]], [1284, [0xd0, 21]]] }, manifest: { externals: { "MIDITimingProbe::expectedFrames": [4608, 4800, 6144, 6336, 30720, 30912, 49152, 49344, 61440, 61632] } } })
+
+## testRender ({ sampleRate: 65536, blockSize: 512, frames: 8000, outputChannels: 4, midi: { timeFormat: 16384, tempo: 250000, events: [[1, [0x90, 10, 100]], [100, [0x90, 11, 100]], [255, [0x90, 12, 100]], [256, [0x90, 13, 100]], [257, [0x90, 14, 100]], [511, [0x90, 15, 100]], [512, [0x90, 16, 100]], [513, [0x90, 17, 100]], [768, [0x90, 18, 100]], [1000, [0x90, 19, 100]], [1023, [0x90, 20, 100]], [1024, [0x90, 21, 100]], [1025, [0x90, 22, 100]], [1536, [0x90, 23, 100]], [2000, [0x90, 24, 100]], [2048, [0x90, 25, 100]], [3000, [0x90, 26, 100]], [3072, [0x90, 27, 100]], [4096, [0x90, 28, 100]], [5120, [0x90, 29, 100]], [6000, [0x90, 30, 100]]] }, manifest: { externals: { "MIDITimingProbe::expectedFrames": [1, 100, 255, 256, 257, 511, 512, 513, 768, 1000, 1023, 1024, 1025, 1536, 2000, 2048, 3000, 3072, 4096, 5120, 6000] } } })
+
+## testRender ({ sampleRate: 65536, blockSize: 512, frames: 5000, outputChannels: 4, midi: { timeFormat: 16384, tempo: 250000, events: [[0, [0x90, 10, 100]], [3000, [0x90, 11, 100]]] }, manifest: { externals: { "MIDITimingProbe::expectedFrames": [0, 3000] } } })
+
+## testRender ({ sampleRate: 65536, blockSize: 512, frames: 2000, outputChannels: 4, midi: { timeFormat: 16384, tempo: 250000, events: [[0, [0x90, 10, 100]], [100, [0x90, 11, 100]]] }, manifest: { externals: { "MIDITimingProbe::expectedFrames": [0, 100] } } })
+
+## testRender ({ sampleRate: 48000, blockSize: 512, frames: 62048, outputChannels: 4, midi: { timeFormat: 480, tempo: 10000, events: [[7, [0x90, 10, 100]], [14, [0x90, 11, 100]], [27, [0x90, 12, 100]], [100, [0x90, 13, 100]], [1000, [0x90, 14, 100]], [1002, [0x90, 15, 100]], [4800, [0x90, 16, 100]], [30000, [0x90, 17, 100]], [30002, [0x90, 18, 100]], [55998, [0x90, 19, 100]], [56000, [0x90, 20, 100]], [56002, [0x90, 21, 100]], [60000, [0x90, 22, 100]]] }, manifest: { externals: { "MIDITimingProbe::expectedFrames": [7, 14, 27, 100, 1000, 1002, 4800, 30000, 30002, 55998, 56000, 56002, 60000] } } })
+
+## testRender ({ sampleRate: 48000, blockSize: 512, frames: 20000, outputChannels: 4, midi: { timeFormat: 480, tempo: 10000, events: [[17920, [0x90, 60, 100]]] }, manifest: { externals: { "MIDITimingProbe::expectedFrames": [17920] } } })
+
+## testRender ({ sampleRate: 65536, blockSize: 512, frames: 5000, outputChannels: 4, midi: { timeFormat: 16384, tempo: 250000, events: [[100, [0x90, 10, 100]], [768, [0x90, 11, 100]], [1536, [0x90, 12, 100]], [2048, [0x90, 13, 100]], [4096, [0x90, 14, 100]]] }, manifest: { mainProcessor: "SlowProbe", externals: { "MIDITimingProbe::expectedFrames": [100, 768, 1536, 2048, 4096] } } })
+
+// The timing of the messages mustn't depend on how long the blocks take to render
+graph SlowProbe
+{
+    input event std::midi::Message midiIn;
+    output stream float<4> out;
+    output stream float work;
+
+    node probe = MIDITimingProbe;
+    node busy = Busy;
+
+    connection
+    {
+        midiIn -> probe -> out;
+        busy -> work;
+    }
+}
+
+processor Busy
+{
+    output stream float out;
+
+    void main()
+    {
+        float phase;
+
+        loop
+        {
+            float sum;
+
+            loop (4000)
+            {
+                sum += sin (phase);
+                phase += 0.001f;
+            }
+
+            out <- sum;
+            advance();
+        }
+    }
+}

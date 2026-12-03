@@ -16,6 +16,8 @@
 //  EXPRESSED OR IMPLIED, INCLUDING MERCHANTABILITY AND FITNESS FOR PURPOSE, ARE
 //  DISCLAIMED.
 
+#pragma once
+
 #include "cmajor/API/cmaj_Performer.h"
 
 namespace cmaj

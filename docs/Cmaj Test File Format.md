@@ -282,6 +282,34 @@ e.g.
 ## testPatch ("../../../my_patches/example_patch.cmajor_patch")
 ```
 
+## `## testRender()`
+
+This renders a patch in the same way as `cmaj render`: it plays it through a patch player attached to an offline audio device, which feeds it blocks of audio and the events of a MIDI file. Use it to test what happens during rendering, such as the timing of MIDI events.
+
+The patch is made from the test's code chunk (plus any `## global` code), or loaded from a `.cmajorpatch` file named by the `patch` option. Its first output channel is checked in the same way as `testProcessor()` checks its output: a 1 means all is well, a 0 is a failure, and a -1 ends the test. When a frame fails, the values of the other output channels on that frame are logged, so the processor can use them to say what went wrong.
+
+e.g.
+
+```
+## testRender ({ frames: 2000, blockSize: 512, midi: { timeFormat: 480, events: [[0, [0x90, 60, 100]]] } })
+```
+
+The options are:
+
+| Option           | Meaning |
+|------------------|---------|
+| `frames`         | The number of frames to render (required) |
+| `sampleRate`     | The sample rate (default 44100) |
+| `blockSize`      | The size of the blocks that the device renders (default 512) |
+| `outputChannels` | The number of output channels (default 1) |
+| `midi`           | A MIDI file to play, described as `{ timeFormat, tempo, events }`: `timeFormat` is the number of ticks per quarter-note (or a negative SMPTE format), `tempo` an optional number of microseconds per quarter-note, and `events` an array of `[tick, [byte0, byte1...]]` |
+| `midiFile`       | A `.mid` file to play instead, relative to the test file |
+| `patch`          | A `.cmajorpatch` file to render, relative to the test file |
+| `manifest`       | Extra manifest properties for a patch made from the test code, e.g. `{ mainProcessor: "Foo", externals: { "Foo::data": [1, 2, 3] } }` |
+| `engine`         | Engine options, if not the default ones |
+
+The underlying `renderPatch (options)` function is also available to custom test functions. It takes the same options (with absolute paths, and `source` for the code of a patch), and returns the output as an array of channels.
+
 ## Auto-updating Expected Results
 
 For tests like `expectError` or `testConsole`, the directive contains a string which is the expected outcome of the test. To easily update these, the tool will automatically insert the correct result and re-save the test file if you write the directive without any arguments.

@@ -21,7 +21,7 @@
 #include <set>
 #include "cmajor/helpers/cmaj_Patch.h"
 #include "../../../../modules/playback/include/cmaj_AudioSources.h"
-#include "../../../../modules/playback/include/cmaj_PatchPlayer.h"   // (which includes cmaj_AllocationChecker.h, which has no include guard)
+#include "../../../../modules/playback/include/cmaj_PatchPlayer.h"
 
 namespace cmaj::patch_helper_tests
 {

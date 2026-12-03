@@ -914,6 +914,109 @@ function testPatch (file, expectedError)
 
 //==============================================================================
 /*
+    This test renders a patch in the same way as `cmaj render` does: it plays it
+    through a patch player attached to an offline audio device, feeding it blocks
+    of audio and the events from a MIDI file. This is the place to test the timing
+    of MIDI events, block handling, etc. that happen during rendering.
+
+    The patch is built from the code in the test section (plus any global code), or
+    loaded from a .cmajorpatch file if you give a `patch` option. Its first output
+    channel is checked in the same way as testProcessor() checks its output: a 1
+    means all is well, a 0 is a failure, and a -1 ends the test. The values of any
+    other channels on a frame that fails are logged, so a processor can use them to
+    say what went wrong.
+
+    Options:
+      frames          - the number of frames to render (required)
+      sampleRate      - default 44100
+      blockSize       - the size of the blocks that the device renders, default 512
+      outputChannels  - default 1
+      midi            - a MIDI file to play, described as { timeFormat, tempo, events },
+                        where timeFormat is the number of ticks per quarter-note (or a
+                        negative SMPTE format), tempo is an optional number of
+                        microseconds per quarter-note, and events is an array of
+                        [tick, [byte0, byte1...]]
+      midiFile        - a .mid file to play, relative to the test file, instead of `midi`
+      patch           - a .cmajorpatch to render, relative to the test file
+      manifest        - extra manifest properties for a patch made from the test code,
+                        e.g. { externals: { "Probe::expectedFrames": [0, 512] } }
+      engine          - engine options, if not the default ones
+
+    e.g.
+    ## testRender ({ frames: 2000, blockSize: 512, midi: { timeFormat: 480, events: [[0, [0x90, 60, 100]]] } })
+*/
+function testRender (options)
+{
+    const testSection = getCurrentTestSection();
+
+    if (options?.frames == null)
+    {
+        testSection.reportFail ("testRender needs a frames option");
+        return;
+    }
+
+    const renderOptions = {
+        sampleRate:     options.sampleRate ?? 44100,
+        blockSize:      options.blockSize ?? 512,
+        frames:         options.frames,
+        outputChannels: options.outputChannels ?? 1,
+        engine:         options.engine ?? getDefaultEngineOptions(),
+        manifest:       options.manifest,
+        midi:           options.midi
+    };
+
+    if (options.patch != null)
+        renderOptions.patch = testSection.getAbsolutePath (options.patch);
+    else
+        renderOptions.source = testSection.source + testSection.globalSource;
+
+    if (options.midiFile != null)
+        renderOptions.midiFile = testSection.getAbsolutePath (options.midiFile);
+
+    const channels = renderPatch (renderOptions);
+
+    if (isError (channels))
+    {
+        testSection.reportFail (channels);
+        return;
+    }
+
+    const results = channels[0];
+    const maxFailuresToLog = 10;
+    let successes = 0, fails = 0;
+
+    for (let frame = 0; frame < results.length; ++frame)
+    {
+        const value = results[frame];
+
+        if (value < 0)
+            break;
+
+        if (value > 0)
+        {
+            ++successes;
+            continue;
+        }
+
+        if (++fails <= maxFailuresToLog)
+        {
+            let message = "Failed at frame " + frame;
+
+            if (channels.length > 1)
+                message += ": " + channels.slice (1).map (c => c[frame]).join (", ");
+
+            testSection.logMessage (message);
+        }
+    }
+
+    if (successes > 0 && fails == 0)
+        testSection.reportSuccess();
+    else
+        testSection.reportFail ("Render test failed" + (fails > maxFailuresToLog ? " (" + fails + " failures)" : ""));
+}
+
+//==============================================================================
+/*
     This test loads helper files containing input and output data that should
     be fed into a processor. It can also run tests on a patch by specifying a patch
     to build
