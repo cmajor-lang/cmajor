@@ -128,10 +128,10 @@ void generateFromPatch (choc::ArgumentList& args,
    #if CMAJ_ENABLE_CODEGEN_LLVM_WASM
 
     if (targetType == "webaudio-html")
-        return generate_javascript::generateWebAudioHTML (patch, loadParams, engineOptions).writeToOutputFolder (outputFile);
+        return generate_javascript::generateWebAudioHTML (patch, loadParams, engineOptions).writeToFolderOrZipFile (outputFile);
 
     if (targetType == "wam")
-        return generate_javascript::generateWebAudioModule (patch, loadParams, engineOptions).writeToOutputFolder (outputFile);
+        return generate_javascript::generateWebAudioModule (patch, loadParams, engineOptions).writeToFolderOrZipFile (outputFile);
 
     if (targetType == "webaudio")
         return writeToFolderOrConsole (outputFile, generate_javascript::generateJavascriptWorklet (patch, loadParams, engineOptions));

@@ -98,6 +98,7 @@ inline GeneratedFiles generateWebAudioHTML (cmaj::Patch& patch, const cmaj::Patc
     // NB: had weird problems in some cases serving files that began with an underscore.
     auto cleanedName = choc::javascript::makeSafeIdentifier (loadParams.manifest.name);
     auto patchModuleFile = "cmaj_" + std::string (choc::text::trimCharacterAtStart (cleanedName, '_')) + ".js";
+    auto manifestFile = std::filesystem::path (manifest.manifestFile).filename().generic_string();
 
     std::string patchLink, patchDesc;
 
@@ -128,12 +129,14 @@ cmaj generate --target=webaudio --output=<location of this folder> <path to the 
 - `CMAJOR_PATCH_JS` - this is the Javascript wrapper class for the patch, encapsulating its
    DSP as webassembly, and providing an API that is used to both render the audio and
    control its properties.
+- `MANIFEST_FILE` - the patch's manifest, for tools that need to find out its name and properties.
 - `cmaj_api` - this folder contains javascript helper modules and resources.
 
 To learn more about Cmajor, visit [cmajor.dev](cmajor.dev)
 )",
                     "PATCH_NAME", manifest.name,
-                    "CMAJOR_PATCH_JS", patchModuleFile));
+                    "CMAJOR_PATCH_JS", patchModuleFile,
+                    "MANIFEST_FILE", manifestFile));
 
     auto html = choc::text::trimStart (choc::text::replace (R"html(
 <!DOCTYPE html><html lang="en">
@@ -331,6 +334,7 @@ loadPatch();
     generatedFiles.addFile (patchModuleFile, generateJavascriptWorklet (patch, loadParams, engineOptions));
     generatedFiles.addFile ("index.html", html);
     generatedFiles.addFile ("README.md", readme);
+    generatedFiles.addFile (manifestFile, choc::json::toString (manifest.getStrippedManifest(), true));
 
     generatedFiles.addPatchResources (manifest);
     generatedFiles.sort();

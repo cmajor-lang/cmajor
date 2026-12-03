@@ -19,6 +19,8 @@
 #pragma once
 
 #include <algorithm>
+#include <sstream>
+#include "choc/containers/choc_ZipFile.h"
 #include "choc/text/choc_TextTable.h"
 #include "choc/text/choc_CodePrinter.h"
 #include "choc/text/choc_Wildcard.h"
@@ -82,6 +84,22 @@ struct GeneratedFiles
 
         for (auto& f : files)
             f.write (outputFile);
+    }
+
+    /// Writes a single .zip file if that's the output file's extension, or a folder if not
+    void writeToFolderOrZipFile (const std::string& outputFile)
+    {
+        if (choc::text::toLowerCase (std::filesystem::path (outputFile).extension().string()) != ".zip")
+            return writeToOutputFolder (outputFile);
+
+        auto zipData = std::make_shared<std::ostringstream> (std::ios::binary);
+        choc::zip::ZipWriter zip (zipData);
+
+        for (auto& f : files)
+            zip.addFile (f.filename, f.content);
+
+        zip.flush();
+        choc::file::replaceFileWithContent (outputFile, zipData->str());
     }
 
     void addPatchResources (const cmaj::PatchManifest& manifest)

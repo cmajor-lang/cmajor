@@ -476,3 +476,11 @@ The helpers also include a function to automatically connect this node to the br
 #### `--target=webaudio-html`
 
 This option creates a folder which contains everything needed to run the patch and its GUI as a ready-to-go HTML/Javascript application. Just run a local webserver to server the generated folder, and open it in your browser. This is the easiest way to get started with javascript generation and to explore the generated classes.
+
+If the output name ends in `.zip`, everything is packed into a single file instead of a folder, which is handy for sharing a patch or uploading it somewhere:
+
+```
+% cmaj generate --target=webaudio-html
+                --output=MyAmazingSynthPatch.zip
+                MyAmazingSynthPatch.cmajorpatch
+```
