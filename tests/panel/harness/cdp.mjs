@@ -42,7 +42,7 @@ export function findChrome()
 
 /// (port only names the profile directory: Chrome picks a free debugging port itself, because
 /// a Chrome that was killed mid-run can be left holding its port, and connecting to that hangs)
-export async function openChrome ({ width = 1400, height = 860, port = 9335, deviceScaleFactor = 1 } = {})
+export async function openChrome ({ width = 1400, height = 860, port = 9335, deviceScaleFactor = 1, extraArgs = [] } = {})
 {
     const chromePath = findChrome();
 
@@ -53,7 +53,7 @@ export async function openChrome ({ width = 1400, height = 860, port = 9335, dev
 
     const chrome = spawn (chromePath, ["--headless=new", "--disable-gpu", "--remote-debugging-port=0", `--user-data-dir=${profile}`,
                                        "--autoplay-policy=no-user-gesture-required", `--window-size=${width},${height}`,
-                                       "--hide-scrollbars", "--no-first-run", "--no-default-browser-check", "about:blank"], { stdio: "ignore" });
+                                       "--hide-scrollbars", "--no-first-run", "--no-default-browser-check", ...extraArgs, "about:blank"], { stdio: "ignore" });
 
     process.on ("exit", () => { try { chrome.kill(); rmSync (profile, { recursive: true, force: true }); } catch {} });
 
