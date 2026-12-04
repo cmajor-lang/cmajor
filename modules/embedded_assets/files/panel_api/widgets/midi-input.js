@@ -25,9 +25,24 @@ import { MIDIControls } from "./midi-controls.js";
 const keyboardTagName = "cmaj-panel-piano-keyboard";
 
 /// The cmaj_api keyboard, re-drawn when its range attributes change (which the base class
-/// observes, but only reads when it's created), so that the octave buttons can shift it
+/// observes, but only reads when it's created), so that the octave buttons can shift it. It can
+/// also play keys that were typed while something else had the focus (see
+/// PatchPanel.handleNoteKey()).
 class PanelPianoKeyboard  extends PianoKeyboard
 {
+    /// Whether a key event is one of the note keys, with no modifier keys held
+    isNoteKey (e)
+    {
+        return ! (e.shiftKey || e.altKey || e.ctrlKey || e.metaKey)
+                 && this.config.keymap.split (" ").includes (e.code);
+    }
+
+    /// Plays (or releases) the note for a key event that went to another element
+    playNoteKey (e, isDown)
+    {
+        this.handleKey (e, isDown);
+    }
+
     attributeChangedCallback (_name, oldValue, newValue)
     {
         if (oldValue === newValue || ! this.notes)

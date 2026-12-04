@@ -3659,6 +3659,10 @@ struct EmbeddedWebAssets
         "    /** @private @param {TouchEvent} event */\n"
         "    touchStart (event)\n"
         "    {\n"
+        "        // (preventing the default below also stops the tap from focusing the keyboard, so it's\n"
+        "        // done here, letting a computer keyboard play it afterwards, as it can after a click)\n"
+        "        (/** @type {HTMLElement | null} */ (this.root.querySelector (\".note-holder\")))?.focus ({ preventScroll: true });\n"
+        "\n"
         "        for (const touch of event.changedTouches)\n"
         "        {\n"
         "            const note = parseInt ((/** @type {HTMLElement} */ (touch.target)).id.substring (4));\n"
@@ -4649,7 +4653,7 @@ struct EmbeddedWebAssets
         File { "cmaj-parameter-controls.js", std::string_view (cmajparametercontrols_js, 33858) },
         File { "cmaj-patch-connection.js", std::string_view (cmajpatchconnection_js, 14421) },
         File { "cmaj-patch-view.js", std::string_view (cmajpatchview_js, 8178) },
-        File { "cmaj-piano-keyboard.js", std::string_view (cmajpianokeyboard_js, 16954) },
+        File { "cmaj-piano-keyboard.js", std::string_view (cmajpianokeyboard_js, 17267) },
         File { "cmaj-server-session.js", std::string_view (cmajserversession_js, 29844) },
         File { "cmaj-types.d.ts", std::string_view (cmajtypes_d_ts, 2536) },
         File { "jsconfig.json", std::string_view (jsconfig_json, 360) },

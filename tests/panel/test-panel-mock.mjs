@@ -375,6 +375,9 @@ try
         check (await inPanel ("return ! panel.ctx.commands.getAll().some (c => c.id === 'recording.toggle') && ! panel.ctx.commands.run ('recording.toggle') && panel.captureButton.element.disabled && panel.captureButton.element.title.startsWith (\"Can't record\")"),
                "without audio outputs, recording is disabled, and the Capture button says why");
 
+    // (last, as it loads its own fixture)
+    await testKeyboardNoteKeys();
+
     check (page.problems.length === 0, `no console errors or exceptions${page.problems.length ? ":\n        " + page.problems.join ("\n        ") : ""}`);
 }
 finally
@@ -879,6 +882,95 @@ async function testMIDIControls()
 
     // put them back, for the next run
     await inPanel (`${controls}.setValues ({ velocityMode: "fixed", channel: 1, octave: 0 })`);
+}
+
+//==============================================================================
+// The computer keyboard playing the I/O view's on-screen keyboard after the focus has moved to a
+// parameter's slider or a MIDI control (with real clicks), but not from text fields and menus,
+// nor once the keyboard is hidden; a note held while the focus moves is still released; and a
+// tap on a key focuses the keyboard. It loads Pro54 (a MIDI input and parameters) whatever the
+// fixture, as the default one has no MIDI input.
+async function testKeyboardNoteKeys()
+{
+    const problemsBefore = [...page.problems];
+    await page.navigate (`${server.url}/vscode.html?fixture=Pro54&theme=dark`);
+    await waitInPanel ("mock?.isLoaded && !! panel.store.get ('connection')", 10000);
+    await inPanel ("panel.workspace.showMainTab ('io')");
+
+    const widget = "panel.ioView.widgets.find (w => w.keyboard)";
+    const slider = "panel.ioView.widgets.find (w => w.control?.matches?.('input[type=range]')).control";
+    check (await waitInPanel (`!! ${widget} && !! ${slider}`), "Pro54's I/O view has a keyboard and a parameter slider");
+    await sleep (300);
+
+    const midiID = await inPanel (`return ${widget}.endpoint.endpointID`);
+    await inPanel (`${widget}.controls.setValues ({ velocityMode: "fixed", channel: 1, octave: 0 })`);
+
+    const centreOf = (expr, yFraction = 0.5) => inPanel (`const e = ${expr}; e.scrollIntoView ({ block: "center" }); const r = e.getBoundingClientRect();
+                                                          return { x: r.left + Math.min (4, r.width / 2), y: r.top + r.height * ${yFraction} };`);
+    const clickOn = async (expr, yFraction) => { const p = await centreOf (expr, yFraction); await page.click (p.x, p.y); await sleep (100); };
+    const focusIsIn = (expr) => inPanel (`return document.activeElement === ${expr} || ${expr}.contains (document.activeElement)`);
+    const keyEvent = (type, code, extra = {}) => page.send ("Input.dispatchKeyEvent", { type, key: code.substring (3).toLowerCase(), code, ...extra });
+    const clearSent = () => inPanel ("mock.messageLog.length = 0");
+    const sentNotes = () => inPanel (`return mock.getSentMIDI (${JSON.stringify (midiID)}).filter (m => (m >> 20) === 8 || (m >> 20) === 9).map (m => (m >> 20) === 9 ? "on" : "off")`);
+    const typeA = async (extra = {}) => { await clearSent(); await keyEvent ("keyDown", "KeyA", extra); await keyEvent ("keyUp", "KeyA", extra); await sleep (100); return (await sentNotes()).join (","); };
+
+    // clicking a key gives the keyboard the focus, and the computer keyboard plays it
+    await clickOn (`${widget}.keyboard.shadowRoot.getElementById ("note48")`, 0.8);
+    check (await focusIsIn (`${widget}.keyboard`) && await typeA() === "on,off", "after clicking a key, A plays a note on the keyboard");
+
+    // a real click on a parameter's slider takes the focus, but A still plays (and leaves the slider alone)
+    await clickOn (slider);
+    check (await focusIsIn (slider), "clicking a parameter's slider gives it the focus");
+    const valueBefore = await inPanel (`return ${slider}.value`);
+    check (await typeA() === "on,off", "...and A still plays the keyboard");
+    check (await inPanel (`return ${slider}.value`) === valueBefore, "...without the key moving the slider");
+    check (await typeA ({ modifiers: 8 }) === "", "...but Shift-A doesn't");
+
+    // and from the MIDI controls: a switch, a strip
+    await inPanel (`${widget}.controls.modStrip.element.focus()`);
+    check (await typeA() === "on,off", "with the mod strip focused, A plays the keyboard");
+    await clearSent();
+    await keyEvent ("keyDown", "KeyG");
+    await keyEvent ("keyUp", "KeyG");
+    await sleep (200);
+    check ((await sentNotes()).join (",") === "on,off" && await inPanel ("return ! panel.floatWindow.isOpen"), "...and G plays a note rather than floating the GUI");
+    await inPanel (`${widget}.controls.octaveUp.focus()`);
+    check (await typeA() === "on,off", "...and with the octave button focused");
+
+    // a note held while the focus moves to a text field is still released
+    await inPanel (`${slider}.focus()`);
+    await clearSent();
+    await keyEvent ("keyDown", "KeyS");
+    await inPanel (`${widget}.controls.channelSelect.focus()`);
+    await keyEvent ("keyUp", "KeyS");
+    await sleep (100);
+    check ((await sentNotes()).join (",") === "on,off", "a note held while the focus moves to a menu is released when its key is");
+
+    // menus and text fields keep their letter keys
+    check (await typeA() === "", "with a menu focused, A doesn't play");
+    await inPanel (`${widget}.controls.velocityInput.focus()`);
+    check (await typeA() === "", "...nor with a text field focused");
+
+    // a hidden keyboard doesn't play
+    await inPanel ("panel.workspace.showMainTab ('graph'); panel.topBar.resetButton.focus()");
+    await sleep (200);
+    check (await typeA() === "", "once the I/O view is hidden, A doesn't play its keyboard");
+    await inPanel ("panel.workspace.showMainTab ('io')");
+    await sleep (200);
+
+    // touch: tapping a key focuses the keyboard (preventing the touch's default stops the browser doing it)
+    await inPanel (`${slider}.focus()`);
+    await page.send ("Emulation.setDeviceMetricsOverride", { width: 1400, height: 860, deviceScaleFactor: 1, mobile: true });
+    await page.send ("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+    await sleep (300);
+    const key = await centreOf (`${widget}.keyboard.shadowRoot.getElementById ("note48")`, 0.8);
+    await page.send ("Input.synthesizeTapGesture", { x: key.x, y: key.y, duration: 50 });
+    await sleep (300);
+    check (await focusIsIn (`${widget}.keyboard`) && await typeA() === "on,off", "tapping a key gives the keyboard the focus, so A plays it");
+    await page.send ("Emulation.setTouchEmulationEnabled", { enabled: false });
+    await page.send ("Emulation.setDeviceMetricsOverride", { width: 1400, height: 860, deviceScaleFactor: 1, mobile: false });
+
+    page.problems.unshift (...problemsBefore);
 }
 
 //==============================================================================

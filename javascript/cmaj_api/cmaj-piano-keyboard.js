@@ -266,6 +266,10 @@ export default class PianoKeyboard extends HTMLElement
     /** @private @param {TouchEvent} event */
     touchStart (event)
     {
+        // (preventing the default below also stops the tap from focusing the keyboard, so it's
+        // done here, letting a computer keyboard play it afterwards, as it can after a click)
+        (/** @type {HTMLElement | null} */ (this.root.querySelector (".note-holder")))?.focus ({ preventScroll: true });
+
         for (const touch of event.changedTouches)
         {
             const note = parseInt ((/** @type {HTMLElement} */ (touch.target)).id.substring (4));

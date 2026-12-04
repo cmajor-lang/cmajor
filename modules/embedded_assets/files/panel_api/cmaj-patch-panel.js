@@ -233,7 +233,15 @@ export default class PatchPanel  extends HTMLElement
         }
 
         this.disposer.listen (document, "keydown", e => this.handleKeyDown (e));
+        this.disposer.listen (document, "keyup", e => this.handleKeyUp (e));
         this.disposer.add (this.bridge.forwardUnusedKeys());
+
+        // the on-screen keyboard that was used last, which carries on playing the note keys (see handleNoteKey())
+        this.lastUsedKeyboard = null;
+        this.notesHeldElsewhere = new Map();    // key code -> the keyboard playing it
+        this.disposer.listen (this, "focusin", e => { this.lastUsedKeyboard = e.composedPath().find (n => n.matches?.(".cp-keyboard")) ?? this.lastUsedKeyboard; });
+        this.disposer.listen (window, "blur", () => this.releaseNotesHeldElsewhere());
+        this.disposer.add (() => this.releaseNotesHeldElsewhere());
 
         this.session.requestSessionStatus();
         this.session.requestAudioDeviceProperties();
@@ -753,6 +761,10 @@ export default class PatchPanel  extends HTMLElement
         if (e.altKey)
             return;
 
+        // (before the shortcuts, as some of the note keys are shortcuts too, e.g. F and G)
+        if (this.handleNoteKey (e, path, true))
+            return;
+
         // Leave keys alone in text fields, buttons, the patch's GUIs and the on-screen keyboards.
         // (The whole composed path is checked, as closest() stops at a shadow root, so it would
         // miss e.g. an input inside a patch view's shadow DOM.)
@@ -777,11 +789,61 @@ export default class PatchPanel  extends HTMLElement
             this.ctx.commands.run (command);
         }
     }
+
+    handleKeyUp (e)
+    {
+        const keyboard = this.notesHeldElsewhere.get (e.code);
+
+        if (keyboard)
+        {
+            this.notesHeldElsewhere.delete (e.code);
+
+            // (released wherever the focus is now, so that the note can't get stuck)
+            if (! e.defaultPrevented)
+                keyboard.playNoteKey (e, false);
+        }
+    }
+
+    /// Clicking a slider, switch or button takes the focus away from the on-screen keyboard
+    /// that was being played, so while one of those has the focus, its note keys (which they
+    /// don't use) are passed on to that keyboard, if it's still showing, ahead of any shortcut
+    /// on the same key. (Text fields and menus use letter keys, and the patch's GUIs own their
+    /// keys, so they keep them.) Returns true if it played the key.
+    handleNoteKey (e, path, isDown)
+    {
+        const keyboard = this.lastUsedKeyboard;
+        const target = path[0];
+
+        if (! (keyboard?.isConnected && keyboard.checkVisibility?.() !== false && keyboard.isNoteKey?.(e)))
+            return false;
+
+        if (! target?.matches?.(noteKeyPassingSelector) || path.some (n => n.matches?.(".cp-gui-holder, .cp-float-body, .cp-keyboard")))
+            return false;
+
+        keyboard.playNoteKey (e, isDown);
+
+        if (isDown)
+            this.notesHeldElsewhere.set (e.code, keyboard);
+
+        return true;
+    }
+
+    releaseNotesHeldElsewhere()
+    {
+        for (const [code, keyboard] of this.notesHeldElsewhere)
+            keyboard.playNoteKey (new KeyboardEvent ("keyup", { code }), false);
+
+        this.notesHeldElsewhere.clear();
+    }
 }
 
 //==============================================================================
 /// The elements whose keys aren't panel shortcuts
 const keyboardOwnerSelector = "input, textarea, select, button, [contenteditable], .cp-gui-holder, .cp-float-body, .cp-keyboard, [role=tab], [role=separator]";
+
+/// The controls that don't use letter keys, which pass the note keys on to the last on-screen
+/// keyboard that was played (see PatchPanel.handleNoteKey())
+const noteKeyPassingSelector = "button, input[type=range], input[type=checkbox], input[type=radio], [role=slider], [role=switch], [role=tab], [role=separator]";
 
 function addStyleSheets()
 {
