@@ -11,6 +11,13 @@
 //  This code may be used under either a GPLv3 or commercial
 //  license: see LICENSE.md for more details.
 
+## testFunction()
+
+bool test()
+{
+    return true;
+}
+
 
 ## testFunction()
 

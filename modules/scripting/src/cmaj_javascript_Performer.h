@@ -1109,9 +1109,10 @@ class Program
     release()                           { return _programRelease (this.id); }
     reset()                             { return _programReset (this.id); }
 
-    parse (source)
+    // The source is either a File, or a string with an optional filename to report for it
+    parse (source, sourceFilename)
     {
-        var filename = "";
+        var filename = (typeof sourceFilename === 'string') ? sourceFilename : "";
 
         if (source.path !== undefined)
         {

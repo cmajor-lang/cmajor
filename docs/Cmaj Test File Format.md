@@ -29,6 +29,16 @@ The command-line switches include:
 
 Run `cmaj --help` for more command-line option information.
 
+### Debugging tests
+
+To debug the code in a test file, run the tests under LLDB with debug info and no optimisation, one at a time:
+
+```shell
+$ lldb -o "settings set plugin.jit-loader.gdb.enable on" -- cmaj test -g -O0 --singleThread my_tests/TestFile1.cmajtest
+```
+
+With `-g`, the code of each test (and of the `## global` section) is compiled as part of the test file, at its line numbers in that file, so you can set breakpoints on the lines of the `.cmajtest` file, e.g. `breakpoint set --file TestFile1.cmajtest --line 42`. Compile errors are then reported with the test file's name and line numbers too, rather than as positions within the test's block (except by `expectError`, whose expected errors are always positions within the block). The Cmajor VS Code extension does all of this with its **Debug patch or test** command.
+
 ## File Format
 
 A test file is split into blocks which are handled as separate tests.
@@ -128,7 +138,7 @@ processor P
 
 ### `## testBreakpointLines()`
 
-This checks that a debugger would be able to put a breakpoint on each line of the code chunk that is marked with a `//@break` comment. It builds the code with debug symbols (as with `cmaj -g`) at `-O0`, generates LLVM assembly for the host, and fails if the debug line table has no entry for any marked line. The test only runs with the `llvm` engine, and is reported as unsupported for other engines, or where the host can't have debug info (e.g. on Windows). e.g.
+This checks that a debugger would be able to put a breakpoint on each line of the code chunk that is marked with a `//@break` comment. It builds the code with debug symbols (as with `cmaj -g`) at `-O0`, generates LLVM assembly for the host, and fails if the debug line table has no entry for any marked line, giving the test file and that line's number in it. The test only runs with the `llvm` engine, and is reported as unsupported for other engines, or where the host can't have debug info (e.g. on Windows). e.g.
 
 ```
 ## testBreakpointLines()

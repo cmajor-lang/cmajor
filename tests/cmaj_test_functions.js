@@ -374,9 +374,11 @@ function expectError (expectedError, options)
 function testFunction (options)
 {
     let testSection = getCurrentTestSection();
-    let sourceToCompile = "namespace tests { " + testSection.source + " }" + testSection.globalSource;
+    let engine = createEngine (options);
+    updateBuildSettings (engine, 44100, 1, ! options?.failOnWarnings, options);
+
     let program = new Program();
-    let error = program.parse (sourceToCompile);
+    let error = parseTestSource (program, testSection, engine, "namespace tests { ", " }");
 
     if (isError (error))
     {
@@ -415,8 +417,6 @@ function testFunction (options)
         return;
     }
 
-    let engine = createEngine (options);
-    updateBuildSettings (engine, 44100, 1, ! options?.failOnWarnings, options);
     error = engine.load (program);
 
     if (isError (error) || (options?.failOnWarnings && isErrorOrWarning (error)))
@@ -648,7 +648,8 @@ function testConsole (expectedConsoleMsg, options)
     which is marked with a //@break comment.
 
     It builds the code with debug symbols enabled, generates LLVM assembly for it,
-    and checks that the line table contains an entry for every marked line. It's
+    and checks that the line table contains an entry for every marked line, giving
+    the test file and that line's number within it, as a debugger needs. It's
     only run with the llvm engine, and is reported as unsupported for other engines,
     or if no debug info can be generated for the host (e.g. on Windows).
 
@@ -730,27 +731,50 @@ function testBreakpointLines (options)
         return;
     }
 
+    // With debug symbols, the test's code is compiled as part of the test file, with its line
+    // numbers (see parseTestSource()), so the line table should refer to the file's lines.
+    // The test's source starts on the line after its header.
+    let firstLine = testSection.lineNum != undefined ? testSection.lineNum : 0;
+    let testFileName = testSection.filename?.split (/[\\/]/).pop();
+
+    // Each file in the line table is declared as: .file <index> "<directory>" "<name>" ...
+    let testFileIndexes = new Set();
+
+    if (testFileName != undefined)
+        for (let match of result.output.matchAll (/^\s*\.file\s+(\d+)\s+"[^"]*"\s+"([^"]*)"/gm))
+            if (match[2].split (/[\\/]/).pop() == testFileName)
+                testFileIndexes.add (parseInt (match[1]));
+
     // Each row of the line table appears in the assembly as: .loc <file> <line> <column> [flags]
     let linesWithCode = new Set();
+    let anyLines = false;
 
-    for (let match of result.output.matchAll (/^\s*\.loc\s+\d+\s+(\d+)\s/gm))
-        linesWithCode.add (parseInt (match[1]));
+    for (let match of result.output.matchAll (/^\s*\.loc\s+(\d+)\s+(\d+)\s/gm))
+    {
+        let line = parseInt (match[2]);
 
-    linesWithCode.delete (0);
+        if (line == 0)
+            continue;
 
-    if (linesWithCode.size == 0)
+        anyLines = true;
+
+        if (testFileName == undefined)
+            linesWithCode.add (firstLine + line);
+        else if (testFileIndexes.has (parseInt (match[1])))
+            linesWithCode.add (line);
+    }
+
+    if (! anyLines)
     {
         testSection.reportUnsupported ("No debug info was generated for this target");
         return;
     }
 
-    // The test's source starts on the line after its header
-    let firstLine = testSection.lineNum != undefined ? testSection.lineNum : 0;
     let missing = [];
 
     for (let line of markedLines)
-        if (! linesWithCode.has (line))
-            missing.push ("line " + (firstLine + line) + ": " + sourceLines[line - 1].trim());
+        if (! linesWithCode.has (firstLine + line))
+            missing.push ((testFileName ?? "line") + ":" + (firstLine + line) + ": " + sourceLines[line - 1].trim());
 
     if (missing.length != 0)
     {
@@ -1442,20 +1466,22 @@ function buildEngineWithLoadedProgram (testSection, options, timingInfo, engine)
     {
         program = new Program();
 
-        let sourceToParse = testSection.source + testSection.globalSource;
+        let parseResult;
 
         if (options.sourceTransformer != null)
         {
             let transformer = new SourceTransformer (testSection.getAbsolutePath (options.sourceTransformer));
-            let response = transformer.transform ("test.cmajor", sourceToParse);
+            let response = transformer.transform ("test.cmajor", testSection.source + testSection.globalSource);
 
             if (isError (response))
                 return response;
 
-            sourceToParse = response;
+            parseResult = program.parse (response);
         }
-
-        let parseResult = program.parse (sourceToParse);
+        else
+        {
+            parseResult = parseTestSource (program, testSection, engine);
+        }
 
         if (isError (parseResult, options))
             return parseResult;
@@ -1474,6 +1500,40 @@ function buildEngineWithLoadedProgram (testSection, options, timingInfo, engine)
     return engine;
 }
 
+
+/*  Parses the test section's code into the program, wrapped in the given prefix and suffix,
+    followed by the file's global source.
+
+    When the engine builds with debug symbols, each piece of code is parsed under the name
+    of the file it came from, padded with empty lines so that its line numbers are those of
+    that file, so that a debugger can put breakpoints on the lines of a .cmajtest file.
+    Otherwise it's all parsed as one anonymous chunk, so that error locations are relative
+    to the start of the test section, as expectError() needs them to be.
+*/
+function parseTestSource (program, testSection, engine, prefix, suffix)
+{
+    prefix = prefix ?? "";
+    suffix = suffix ?? "";
+
+    if (! engine.getBuildSettings().debugSymbols
+         || testSection.filename == undefined
+         || testSection.globalSourceChunks == undefined)
+        return program.parse (prefix + testSection.source + suffix + testSection.globalSource);
+
+    let result = program.parse ("\n".repeat (testSection.lineNum) + prefix + testSection.source + suffix,
+                                testSection.filename);
+
+    for (let chunk of testSection.globalSourceChunks)
+    {
+        if (isError (result))
+            return result;
+
+        let chunkResult = program.parse ("\n".repeat (chunk.linesBefore) + chunk.source, chunk.filename);
+        result = (typeof chunkResult == "number") ? result + chunkResult : chunkResult;
+    }
+
+    return result;
+}
 
 function createEngine (options)
 {

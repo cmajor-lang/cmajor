@@ -20,6 +20,7 @@
 #include "choc/text/choc_TextTable.h"
 #include "choc/threading/choc_ThreadSafeFunctor.h"
 #include "choc/network/choc_HTTPServer.h"
+#include "choc/platform/choc_DetectDebugger.h"
 #include "cmaj_LocalFileCache.h"
 #include "../../playback/include/cmaj_PatchPlayer.h"
 #include "../../playback/include/cmaj_AudioSources.h"
@@ -963,6 +964,10 @@ struct PatchPlayerServer
 
                 patchPlayer->patch.handleInfiniteLoop = [this]
                 {
+                    // When the patch is being debugged, the audio thread may simply be stopped at a breakpoint
+                    if (choc::isDebuggerActive())
+                        return;
+
                     writeToConsole ("Infinite loop detected! Terminating..");
                     sendMessageToClient ("infinite_loop_detected", {});
 

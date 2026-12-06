@@ -253,11 +253,27 @@ namespace cmaj::test
         };
 
         //==============================================================================
+        /// A piece of the global source, with the file it came from and the number of lines
+        /// that come before it in that file. (globalSource is all of these joined together.)
+        struct GlobalSourceChunk
+        {
+            std::string filename, source;
+            int linesBefore = 0;
+        };
+
         std::string filename, userScript, globalSource;
         std::vector<std::string> globalSourceArguments;
+        std::vector<GlobalSourceChunk> globalSourceChunks;
         std::atomic<int> passed { 0 }, failed { 0 }, disabled { 0 }, unsupported { 0 };
         std::chrono::duration<double> time = {};
         std::vector<TestCase> tests;
+
+        static std::string getAbsolutePath (const std::filesystem::path& file)
+        {
+            std::error_code error;
+            auto path = std::filesystem::absolute (file, error);
+            return (error ? file : path).string();
+        }
 
     private:
         void addTest (TestSection ts)
@@ -294,6 +310,7 @@ namespace cmaj::test
                             if (p == std::string::npos)
                             {
                                 globalSource = body.str();
+                                globalSourceChunks.push_back ({ getAbsolutePath (filename), globalSource, testSection.lineNum });
                             }
                             else
                             {
@@ -357,7 +374,11 @@ namespace cmaj::test
         std::string readSource (std::filesystem::path fileOrDirectory)
         {
             if (! is_directory (fileOrDirectory))
-                return choc::file::loadFileAsString (fileOrDirectory.string());
+            {
+                auto source = choc::file::loadFileAsString (fileOrDirectory.string());
+                globalSourceChunks.push_back ({ getAbsolutePath (fileOrDirectory), source, 0 });
+                return source;
+            }
 
             std::string result;
 
@@ -592,9 +613,19 @@ namespace cmaj::test
 
             javascriptEngine->resetPerformerLibrary();
 
+            auto globalSourceChunks = choc::value::createEmptyArray();
+
+            for (auto& chunk : test.suite.globalSourceChunks)
+                globalSourceChunks.addArrayElement (choc::value::createObject ("GlobalSource",
+                                                                               "filename", chunk.filename,
+                                                                               "source", chunk.source,
+                                                                               "linesBefore", chunk.linesBefore));
+
             currentSectionInfo = choc::value::createObject ("Test",
                                                             "source", test.section.body,
                                                             "globalSource", test.suite.globalSource,
+                                                            "globalSourceChunks", globalSourceChunks,
+                                                            "filename", TestSuite::getAbsolutePath (test.suite.filename),
                                                             "header", test.section.header,
                                                             "lineNum", test.section.lineNum);
 
@@ -1043,6 +1074,8 @@ function TestSection (ts)
 {
     this.source = ts.source;
     this.globalSource = ts.globalSource;
+    this.globalSourceChunks = ts.globalSourceChunks;
+    this.filename = ts.filename;
     this.header = ts.header;
     this.lineNum = ts.lineNum;
 
