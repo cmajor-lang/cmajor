@@ -62,7 +62,20 @@ struct DebugInfoGenerator
         auto file = position.file != nullptr ? position.file : unknownFile;
         auto flags = position.file != nullptr ? ::llvm::DINode::FlagPrototyped : ::llvm::DINode::FlagArtificial;
 
-        subprogram = builder.createFunction (file, fn.getFullyQualifiedReadableName(), function.getName(), file,
+        auto nameParts = splitQualifiedName (fn.getFullyQualifiedReadableName());
+
+        // Names can't begin with an underscore, so one that does is a processor or graph that the
+        // compiler has renamed, e.g. "_P" for the main processor P, when wrapping it to process
+        // blocks. The user knows it by its own name.
+        for (size_t i = 0; i + 1 < nameParts.size(); ++i)
+            if (nameParts[i].length() > 1 && nameParts[i][0] == '_')
+                nameParts[i].erase (0, 1);
+
+        auto linkageName = getMangledName (nameParts);
+        auto name = nameParts.back();
+        nameParts.pop_back();
+
+        subprogram = builder.createFunction (getNamespace (nameParts), name, linkageName, file,
                                              position.line, subroutineType, position.line, flags,
                                              isOptimised ? ::llvm::DISubprogram::SPFlagDefinition | ::llvm::DISubprogram::SPFlagOptimized
                                                          : ::llvm::DISubprogram::SPFlagDefinition);
@@ -160,6 +173,81 @@ private:
     std::unordered_map<const AST::ScopeBlock*, ::llvm::DIScope*> lexicalBlocks;
     std::map<std::pair<::llvm::DIScope*, ::llvm::DIFile*>, ::llvm::DIScope*> lexicalBlockFiles;
     std::unordered_map<const AST::Object*, ::llvm::DIType*> compositeTypes;
+    std::map<std::vector<std::string>, ::llvm::DINamespace*> namespaces;
+
+    //==============================================================================
+    /// Splits a name such as "::a::b::f<x::y>" into "a", "b" and "f<x::y>": any "::" inside
+    /// brackets (e.g. in a specialisation's arguments) belongs to that part of the name.
+    static std::vector<std::string> splitQualifiedName (std::string_view name)
+    {
+        std::vector<std::string> parts;
+        std::string current;
+        int depth = 0;
+
+        for (size_t i = 0; i < name.length(); ++i)
+        {
+            auto c = name[i];
+
+            if (c == '<' || c == '(' || c == '[')  ++depth;
+            if (c == '>' || c == ')' || c == ']')  --depth;
+
+            if (depth == 0 && c == ':' && i + 1 < name.length() && name[i + 1] == ':')
+            {
+                if (! current.empty())
+                    parts.push_back (std::move (current));
+
+                current.clear();
+                ++i;
+                continue;
+            }
+
+            current += c;
+        }
+
+        parts.push_back (std::move (current));
+        return parts;
+    }
+
+    /// Returns a mangled name, to be compatible with LLDB debugging
+    static std::string getMangledName (const std::vector<std::string>& nameParts)
+    {
+        auto isNested = nameParts.size() > 1;
+        std::string result = isNested ? "_ZN" : "_Z";
+
+        for (auto part : nameParts)
+        {
+            // A demangler only accepts identifiers, so anything else (such as the brackets of
+            // a specialisation) has to be replaced
+            for (auto& c : part)
+                if (! ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'))
+                    c = '_';
+
+            result += std::to_string (part.length()) + part;
+        }
+
+        if (isNested)
+            result += "E";
+
+        return result + "v";
+    }
+
+    /// Returns the scope for a function inside the given namespaces (which may also be
+    /// processors or graphs), or the compile unit if there are none.
+    ::llvm::DIScope* getNamespace (const std::vector<std::string>& path)
+    {
+        if (path.empty())
+            return compileUnit;
+
+        if (auto found = namespaces.find (path); found != namespaces.end())
+            return found->second;
+
+        auto parentPath = path;
+        parentPath.pop_back();
+
+        auto ns = builder.createNameSpace (getNamespace (parentPath), path.back(), false);
+        namespaces[path] = ns;
+        return ns;
+    }
 
     //==============================================================================
     ::llvm::DIFile* findMainFile()
