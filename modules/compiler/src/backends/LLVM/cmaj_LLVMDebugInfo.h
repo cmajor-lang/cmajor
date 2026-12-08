@@ -126,6 +126,12 @@ struct DebugInfoGenerator
         if (position.file == nullptr)
             position = { subprogram->getFile(), subprogram->getLine(), 0 };
 
+        if (isStateParameter (param, type))
+        {
+            declareStateParameter (type, argumentNumber, storage, position, block);
+            return;
+        }
+
         auto variable = builder.createParameterVariable (subprogram, std::string (param.getName()), argumentNumber,
                                                          position.file, position.line, getType (type), true);
 
@@ -174,6 +180,34 @@ private:
     std::map<std::pair<::llvm::DIScope*, ::llvm::DIFile*>, ::llvm::DIScope*> lexicalBlockFiles;
     std::unordered_map<const AST::Object*, ::llvm::DIType*> compositeTypes;
     std::map<std::vector<std::string>, ::llvm::DINamespace*> namespaces;
+
+    //==============================================================================
+    /// The compiler moves a processor's state variables into a struct, which each of its
+    /// functions is given a reference to as its "_state" parameter.
+    static bool isStateParameter (const AST::VariableDeclaration& param, const AST::TypeBase& type)
+    {
+        return param.hasName (param.getStrings()._state)
+                && type.isReference()
+                && type.isStruct();
+    }
+
+    /// The state parameter is described as the function's "this" pointer, as if the function
+    /// were a method of the state struct. A debugger then finds the processor's variables
+    /// by their own names, as it does a C++ object's members, e.g. when hovering over one.
+    /// A reference is stored as a pointer, so the location is the same as for a reference.
+    void declareStateParameter (const AST::TypeBase& type, unsigned argumentNumber, ::llvm::Value* storage,
+                                const SourcePosition& position, ::llvm::BasicBlock& block)
+    {
+        auto pointerType = builder.createObjectPointerType (builder.createPointerType (getType (type.skipConstAndRefModifiers()),
+                                                                                      getPointerSizeInBits()),
+                                                            true);
+
+        auto variable = builder.createParameterVariable (subprogram, "this", argumentNumber, position.file, position.line,
+                                                         pointerType, true,
+                                                         ::llvm::DINode::FlagArtificial | ::llvm::DINode::FlagObjectPointer);
+
+        builder.insertDeclare (storage, variable, builder.createExpression(), createLocation (position, subprogram), std::addressof (block));
+    }
 
     //==============================================================================
     /// Splits a name such as "::a::b::f<x::y>" into "a", "b" and "f<x::y>": any "::" inside
