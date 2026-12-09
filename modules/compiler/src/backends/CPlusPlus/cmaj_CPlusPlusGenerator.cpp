@@ -1887,7 +1887,11 @@ struct EndpointInfo
 /// Auto-generated C++ class for the 'NAME' processor
 ///
 
-#if ! (defined (__cplusplus) && (__cplusplus >= 201703L))
+#if defined (_MSC_VER)
+ #if ! (defined (_MSVC_LANG) && (_MSVC_LANG >= 201703L))
+  #error "This code requires that your compiler is set to use C++17 or later!"
+ #endif
+#elif ! (defined (__cplusplus) && (__cplusplus >= 201703L))
  #error "This code requires that your compiler is set to use C++17 or later!"
 #endif
 

@@ -131,7 +131,7 @@ struct TemporaryCompiledDLL
             getOptimisationFlag (buildSettings.getOptimisationLevel())
             + " /I" + cmajorHeaderPath
             + " /I" + cmajorHeaderPath + "/choc"
-            + " /std:c++17 /Zc:__cplusplus /bigobj " + extraCompileArgs,
+            + " /std:c++17 /bigobj " + extraCompileArgs,
             extraLinkerArgs);
 #else
         build (getCompiler(),
