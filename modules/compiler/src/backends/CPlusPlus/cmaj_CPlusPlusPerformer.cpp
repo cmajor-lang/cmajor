@@ -175,13 +175,31 @@ struct TemporaryCompiledDLL
 
         if (result.statusCode == 0 && ! choc::text::contains (result.output, "error:"))
         {
-            library = std::make_unique<choc::file::DynamicLibrary> (tmpFolder.file.string() + "/" + libFilename);
+            auto libraryPath = tmpFolder.file.string() + "/" + libFilename;
+            library = std::make_unique<choc::file::DynamicLibrary> (libraryPath);
+
+            if (! *library)
+            {
+                auto error = getLoadError (libraryPath);
+                std::cerr << std::endl << error << std::endl;
+                throwError (Errors::failedToLink (choc::text::replace (error, libraryPath, libFilename)));
+            }
         }
         else
         {
             std::cerr << std::endl << compileCommand << std::endl << result.output << std::endl;
             throwError (Errors::failedToCompile (result.output));
         }
+    }
+
+    static std::string getLoadError (const std::string& libraryPath)
+    {
+       #ifndef WIN32
+        if (auto error = ::dlerror())
+            return error;
+       #endif
+
+        return libraryPath + ": couldn't load the library";
     }
 
     std::string getOptionParameter (const std::string& option)
@@ -291,7 +309,9 @@ struct CPlusPlusEngine
         void loadFunction (Fn& f, std::string_view name)
         {
             f = reinterpret_cast<Fn> (dll->library->findFunction (name));
-            CMAJ_ASSERT (f != nullptr);
+
+            if (f == nullptr)
+                throwError (Errors::failedToLink ("the compiled library has no function " + std::string (name)));
         }
 
         static std::string getWrapperCode (std::string_view className)
