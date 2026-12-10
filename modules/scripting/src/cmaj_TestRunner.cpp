@@ -583,6 +583,7 @@ namespace cmaj::test
             CMAJ_JAVASCRIPT_BINDING_METHOD (getDefaultEngineOptions)
             CMAJ_JAVASCRIPT_BINDING_METHOD (getEngineName)
             CMAJ_JAVASCRIPT_BINDING_METHOD (getBuildType)
+            CMAJ_JAVASCRIPT_BINDING_METHOD (getOperatingSystemName)
             CMAJ_JAVASCRIPT_BINDING_METHOD (testReportFail)
             CMAJ_JAVASCRIPT_BINDING_METHOD (testReportSuccess)
             CMAJ_JAVASCRIPT_BINDING_METHOD (testReportDisabled)
@@ -716,6 +717,11 @@ namespace cmaj::test
                 return choc::value::createString (defaultEngineOptions["buildType"].toString());
 
             return choc::value::createString ("");
+        }
+
+        choc::value::Value getOperatingSystemName (choc::javascript::ArgumentList)
+        {
+            return choc::value::createString (CHOC_OPERATING_SYSTEM_NAME);
         }
 
         std::string getErrorString (choc::javascript::ArgumentList args, size_t index)
@@ -1098,6 +1104,7 @@ function getCurrentTestSection()                     { return new TestSection (_
 function getDefaultEngineOptions()                   { return _getDefaultEngineOptions(); }
 function getEngineName()                             { return _getEngineName(); }
 function getBuildType()                              { return _getBuildType(); }
+function getOperatingSystemName()                    { return _getOperatingSystemName(); }
 )WRAPPER_SCRIPT";
         }
 
