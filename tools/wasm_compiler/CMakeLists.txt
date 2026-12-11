@@ -146,7 +146,7 @@ target_link_options(cmajor_compiler
     "SHELL:-s NO_DISABLE_EXCEPTION_CATCHING"
     "SHELL:-s MODULARIZE=1"
     "SHELL:-s EXPORT_ES6=1"
-    "SHELL:-s EXPORTED_RUNTIME_METHODS=allocate,ALLOC_NORMAL,UTF8ToString,intArrayFromString"
+    "SHELL:-s EXPORTED_RUNTIME_METHODS=stringToNewUTF8,UTF8ToString,HEAPU8"
     "SHELL:-s EXPORTED_FUNCTIONS=['_malloc','_free']"
     "SHELL:-s ALLOW_MEMORY_GROWTH=1"
     "SHELL:-s MAXIMUM_MEMORY=4gb"

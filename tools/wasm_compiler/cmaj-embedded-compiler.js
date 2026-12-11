@@ -149,9 +149,11 @@ export default class CmajorCompiler
 
             for (const source of this.sources)
             {
-                const pathPtr = module.allocate (module.intArrayFromString (source.path), module.ALLOC_NORMAL);
+                const pathPtr = module.stringToNewUTF8 (source.path);
                 const content = toUint8Array (source.content);
-                const contentPtr = module.allocate (content, module.ALLOC_NORMAL);
+                const contentPtr = module._malloc (Math.max (1, content.length));
+                // read HEAPU8 after the malloc, as it's replaced if the memory grows
+                module.HEAPU8.set (content, contentPtr);
 
                 module._addFile (pathPtr, contentPtr, content.length);
 
