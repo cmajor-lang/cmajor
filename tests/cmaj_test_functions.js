@@ -984,7 +984,7 @@ function testRender (options)
         blockSize:      options.blockSize ?? 512,
         frames:         options.frames,
         outputChannels: options.outputChannels ?? 1,
-        engine:         options.engine ?? getDefaultEngineOptions(),
+        engine:         getEngineOptions (options),
         manifest:       options.manifest,
         midi:           options.midi
     };
@@ -1535,14 +1535,25 @@ function parseTestSource (program, testSection, engine, prefix, suffix)
     return result;
 }
 
+/*
+    A test's own engine options are laid over the command-line defaults rather than
+    replacing them, so that settings it doesn't mention (e.g. --cmajorIncludePath,
+    --overrideCompiler) still apply. Its own values, including any platform-specific
+    sub-objects, take precedence.
+*/
+function getEngineOptions (options)
+{
+    const defaultOptions = getDefaultEngineOptions();
+
+    if (options?.engine == null)
+        return defaultOptions;
+
+    return Object.assign ({}, defaultOptions, options.engine);
+}
+
 function createEngine (options)
 {
-    let engineOptions = options?.engine;
-
-    if (engineOptions == null)
-        engineOptions = getDefaultEngineOptions();
-
-    return new Engine (engineOptions);
+    return new Engine (getEngineOptions (options));
 }
 
 function updateBuildSettings (engine, defaultFrequency, defaultBlockSize, ignoreWarnings, options)
