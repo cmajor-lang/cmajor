@@ -181,8 +181,8 @@ namespace cmaj::test
             {
                 suite.failed++;
                 writeResult ("FAILED", comment);
+                errorReports.emplace_back (suite.filename + ":" + std::to_string (section.lineNum) + ":1: error: Failed test " + std::to_string (section.testNum));
                 errorReports.emplace_back (comment);
-                errorReports.emplace_back (suite.filename + ":" + std::to_string (section.lineNum) + ":1: error: Failed test");
                 failed.emplace_back (comment);
             }
 
