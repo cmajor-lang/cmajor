@@ -860,7 +860,13 @@ function performanceTest (options)
 
     while (blockSize <= options.maxBlockSize)
     {
-        performer.setBlockSize (blockSize);
+        let error = performer.setBlockSize (blockSize);
+
+        if (isError (error))
+        {
+            testSection.reportFail (error);
+            return;
+        }
 
         for (let i = 0; i < inputEndpoints.length; i++)
         {
@@ -870,6 +876,13 @@ function performanceTest (options)
         }
 
         let runtime = performer.calculateRenderPerformance (blockSize, options.samplesToRender);
+
+        if (isError (runtime))
+        {
+            testSection.reportFail (runtime);
+            return;
+        }
+
         let framesPerSec = options.samplesToRender / runtime;
         let utilisation = 100.0 * options.frequency / framesPerSec;
 
@@ -1260,7 +1273,13 @@ function runScript (options)
             }
         }
 
-        performer.setBlockSize (samplesThisBlock);
+        let error = performer.setBlockSize (samplesThisBlock);
+
+        if (isError (error))
+        {
+            testSection.reportFail (error);
+            return;
+        }
 
         for (let i = 0; i < eventsToApply.length; i++)
             performer.addInputEvent (eventsToApply[i].handle, eventsToApply[i].event);
@@ -1568,13 +1587,13 @@ function updateBuildSettings (engine, defaultFrequency, defaultBlockSize, ignore
     {
         if (options.maxFrequency !== undefined)       buildSettings.maxFrequency = options.maxFrequency;
         if (options.frequency !== undefined)          buildSettings.frequency = options.frequency;
-        if (options.blockSize !== undefined)          buildSettings.blockSize = options.blockSize;
         if (options.eventBufferSize !== undefined)    buildSettings.eventBufferSize = options.eventBufferSize;
         if (options.maxStateSize !== undefined)       buildSettings.maxStateSize = options.maxStateSize;
         if (options.maxStackSize !== undefined)       buildSettings.maxStackSize = options.maxStackSize;
         if (options.sessionID !== undefined)          buildSettings.sessionID = options.sessionID;
         if (options.optimisationLevel !== undefined)  buildSettings.optimisationLevel = options.optimisationLevel;
         if (options.mainProcessor !== undefined)      buildSettings.mainProcessor = options.mainProcessor;
+        if (options.maxBlockSize !== undefined)       buildSettings.mainProcessor = options.maxBlockSize;
     }
 
     engine.setBuildSettings (buildSettings);

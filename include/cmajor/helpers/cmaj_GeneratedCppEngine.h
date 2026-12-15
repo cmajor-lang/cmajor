@@ -139,6 +139,9 @@ private:
 
         Result setBlockSize (uint32_t numFramesForNextBlock) override
         {
+            if (numFramesForNextBlock == 0 || numFramesForNextBlock > GeneratedCppClass::maxFramesPerBlock)
+                return Result::InvalidBlockSize;
+
             currentBlockSize = numFramesForNextBlock;
 
             return Result::Ok;

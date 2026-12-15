@@ -745,6 +745,8 @@ namespace cmaj::test
 
                     if (error.hasObjectMember ("fullDescription"))
                         fullDescription = error["fullDescription"].toString();
+                    else if (error.hasObjectMember ("message"))
+                        fullDescription = error["message"].toString();
 
                     if (error.hasObjectMember ("annotatedLine"))
                         annotatedLine = error["annotatedLine"].toString();

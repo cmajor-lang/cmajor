@@ -158,9 +158,17 @@ private:
 
         choc::value::Value setBlockSize (uint32_t frames)
         {
-            performer.setBlockSize (frames);
+            if (performer.setBlockSize (frames) != cmaj::Result::Ok)
+                return createInvalidBlockSizeError (frames);
+
             currentNumFrames = frames;
             return {};
+        }
+
+        choc::value::Value createInvalidBlockSizeError (uint32_t frames)
+        {
+            return createErrorObject ("Invalid block size " + std::to_string (frames) + ": the engine's maximum is "
+                                        + std::to_string (performer.getMaximumBlockSize()));
         }
 
         choc::value::Value reset()
@@ -350,8 +358,10 @@ private:
             auto frames     = args.get<uint32_t> (2);
             auto blockCount = frames / blockSize;
 
+            if (blockSize == 0 || performer.setBlockSize (blockSize) != cmaj::Result::Ok)
+                return createInvalidBlockSizeError (blockSize);
+
             auto startTime = std::chrono::steady_clock::now();
-            performer.setBlockSize (blockSize);
 
             for (uint32_t i = 0; i < blockCount; ++i)
                 performer.advance();
@@ -515,7 +525,7 @@ private:
                 return createErrorObject ("Engine not linked");
 
             auto perf = std::make_unique<Performer>();
-            perf->endpointTypeCoercionHelpers.initialise (engine, 1024, false, false);
+            perf->endpointTypeCoercionHelpers.initialise (engine, engine.getBuildSettings().getMaxBlockSize(), false, false);
 
             if (auto p = engine.createPerformer())
             {
