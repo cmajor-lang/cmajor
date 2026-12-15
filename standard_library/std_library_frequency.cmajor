@@ -38,18 +38,46 @@ namespace std::frequency
         static_assert ((FloatArray.size & (FloatArray.size - 1)) == 0, "The arrays passed to realOnlyForwardFFT() must have a size which is a power of 2");
         let size = FloatArray.size;
 
-        using ComplexType = FloatArray.elementType.isFloat32 ? complex32 : complex64;
-        ComplexType[FloatArray.size] buffer;
+        if const (size == 1)
+        {
+            outputData = inputData;
+        }
+        else
+        {
+            // The even and odd samples are transformed together as the real and imaginary
+            // parts of a complex array of half the size, and then separated
+            using ComplexType = FloatArray.elementType.isFloat32 ? complex32 : complex64;
+            let half = size / 2;
 
-        for (wrap<size> i)
-            buffer[i] = inputData[i];
+            ComplexType[size] twiddles;
+            internal::createTwiddleTable (twiddles);
 
-        complexFFT (buffer);
+            ComplexType[half] buffer;
 
-        wrap<size> out;
+            for (wrap<half> i)
+                buffer[i] = ComplexType (inputData.at (i * 2), inputData.at (i * 2 + 1));
 
-        for (wrap<size / 2 + 1> i)  outputData[out++] = buffer[i].real;
-        for (wrap<size / 2> i = 1)  outputData[out++] = buffer[i].imag;
+            internal::fft (buffer, twiddles);
+
+            outputData[0] = buffer[0].real + buffer[0].imag;
+            outputData.at (half) = buffer[0].real - buffer[0].imag;
+
+            if const (size > 2)
+            {
+                for (wrap<half - 1> i)
+                {
+                    let bin = i + 1;
+                    let a = buffer.at (bin);
+                    let b = buffer.at (half - bin);
+                    let even = ComplexType (a.real + b.real, a.imag - b.imag);
+                    let odd  = ComplexType (a.imag + b.imag, b.real - a.real);
+                    let result = (even + twiddles.at (half + bin) * odd) * 0.5f;
+
+                    outputData.at (bin) = result.real;
+                    outputData.at (half + bin) = result.imag;
+                }
+            }
+        }
     }
 
     /// Performs an inverse FFT.
@@ -59,34 +87,50 @@ namespace std::frequency
     {
         static_assert (FloatArray.isFixedSizeArray && FloatArray.elementType.isFloat, "realOnlyInverseFFT() requires arguments which are float arrays");
         static_assert ((FloatArray.size & (FloatArray.size - 1)) == 0, "The arrays passed to realOnlyInverseFFT() must have a size which is a power of 2");
+        let size = FloatArray.size;
 
-        using ComplexType = FloatArray.elementType.isFloat32 ? complex32 : complex64;
-        ComplexType[FloatArray.size] buffer;
-
-        for (wrap<FloatArray.size> i)
+        if const (size == 1)
         {
-            if (i == 0)
+            outputData = inputData;
+        }
+        else
+        {
+            // This reverses the steps of realOnlyForwardFFT(), using a forward transform of
+            // the conjugate in place of an inverse transform
+            using ComplexType = FloatArray.elementType.isFloat32 ? complex32 : complex64;
+            let half = size / 2;
+
+            ComplexType[size] twiddles;
+            internal::createTwiddleTable (twiddles);
+
+            ComplexType[half] buffer;
+            buffer[0] = ComplexType (inputData[0] + inputData.at (half), inputData.at (half) - inputData[0]);
+
+            if const (size > 2)
             {
-                buffer.at (i).real = inputData[i];
+                for (wrap<half - 1> i)
+                {
+                    let bin = i + 1;
+                    let a = ComplexType (inputData.at (bin), inputData.at (half + bin));
+                    let b = ComplexType (inputData.at (half - bin), -inputData.at (size - bin));
+                    let even = a + b;
+                    let twiddle = twiddles.at (half + bin);
+                    let odd = (a - b) * ComplexType (twiddle.real, -twiddle.imag);
+
+                    buffer.at (bin) = ComplexType (even.real - odd.imag, -(even.imag + odd.real));
+                }
             }
-            else if (i > 0 && i <= FloatArray.size/2)
+
+            internal::fft (buffer, twiddles);
+
+            let scaleFactor = FloatArray.elementType (1.0 / size);
+
+            for (wrap<half> i)
             {
-                buffer.at (i).real = inputData[i];
-                buffer.at (FloatArray.size - i).real = inputData[i];
-            }
-            else
-            {
-                buffer.at(i - FloatArray.size / 2).imag = -inputData[i];
-                buffer.at(FloatArray.size + FloatArray.size / 2 - i).imag = inputData[i];
+                outputData.at (i * 2)     = buffer[i].real * scaleFactor;
+                outputData.at (i * 2 + 1) = -buffer[i].imag * scaleFactor;
             }
         }
-
-        complexFFT (buffer);
-
-        let scaleFactor = 1.0f / FloatArray.size;
-
-        for (wrap<FloatArray.size> i)
-            outputData[i] = buffer[i].real * scaleFactor;
     }
 
     //==============================================================================
@@ -95,33 +139,12 @@ namespace std::frequency
     {
         static_assert (data.isFixedSizeArray && data.elementType.isComplex, "complexFFT() expects an array of complex values as its argument");
         static_assert ((data.size & (data.size - 1)) == 0, "The array passed to complexFFT() must have a size which is a power of 2");
-        let size = data.size;
 
-        if const (size != 1)
+        if const (data.size > 1)
         {
-            ComplexArray.elementType[size / 2] even, odd;
-
-            wrap<size> sourceIndex;
-
-            for (wrap<size / 2> targetIndex)
-            {
-                even[targetIndex] = data[sourceIndex++];
-                odd[targetIndex]  = data[sourceIndex++];
-            }
-
-            complexFFT (even);
-            complexFFT (odd);
-
-            wrap<size> targetIndex1, targetIndex2 = size / 2;
-
-            for (wrap<size / 2> i)
-            {
-                let angle = float (-twoPi) * float (i) / size;
-                let t = ComplexArray.elementType (cos (angle), sin (angle)) * odd[i];
-
-                data[targetIndex1++] = even[i] + t;
-                data[targetIndex2++] = even[i] - t;
-            }
+            ComplexArray.elementType[data.size] twiddles;
+            internal::createTwiddleTable (twiddles);
+            internal::fft (data, twiddles);
         }
     }
 
@@ -142,6 +165,89 @@ namespace std::frequency
         {
             data[i].real *= scaleFactor;
             data[i].imag = -data[i].imag * scaleFactor;
+        }
+    }
+
+    namespace internal
+    {
+        /// For each power-of-2 stage size s up to the size of the table, the elements [s/2, s)
+        /// receive the twiddle factors exp (-2 pi i k / s)
+        void createTwiddleTable<TwiddleArray> (TwiddleArray& twiddles)
+        {
+            using ComplexType = TwiddleArray.elementType;
+            using FloatType = ComplexType.elementType;
+            let size = twiddles.size;
+            let half = size / 2;
+
+            if const (size < 8)
+            {
+                for (wrap<half> i)
+                {
+                    let angle = twoPi * float64 (i) / size;
+                    twiddles.at (half + i) = ComplexType (FloatType (cos (angle)), FloatType (-sin (angle)));
+                }
+            }
+            else
+            {
+                // Only the first eighth of a turn is calculated, and the symmetries of sin and cos give the rest
+                for (wrap<size / 8 + 1> i)
+                {
+                    let angle = twoPi * float64 (i) / size;
+                    let c = FloatType (cos (angle));
+                    let s = FloatType (sin (angle));
+
+                    twiddles.at (half + i)            = ComplexType (c, -s);
+                    twiddles.at (half + size / 4 - i) = ComplexType (s, -c);
+                    twiddles.at (half + size / 4 + i) = ComplexType (-s, -c);
+
+                    if (i != 0)
+                        twiddles.at (size - i) = ComplexType (-c, -s);
+                }
+            }
+
+            for (int stageSize = half; stageSize >= 2; stageSize /= 2)
+            {
+                let stride = size / stageSize;
+
+                for (int i = 0; i < stageSize / 2; ++i)
+                    twiddles.at (stageSize / 2 + i) = twiddles.at (half + i * stride);
+            }
+        }
+
+        /// Performs an in-place forward FFT using a table from createTwiddleTable() that's at least
+        /// as large as the data
+        void fft<ComplexArray, TwiddleArray> (ComplexArray& data, const TwiddleArray& twiddles)
+        {
+            let size = data.size;
+
+            if const (size == 2)
+            {
+                let a = data[0];
+                let b = data[1];
+                data[0] = a + b;
+                data[1] = a - b;
+            }
+            else if const (size > 2)
+            {
+                ComplexArray.elementType[size / 2] even, odd;
+
+                for (wrap<size / 2> i)
+                {
+                    even[i] = data.at (i * 2);
+                    odd[i]  = data.at (i * 2 + 1);
+                }
+
+                fft (even, twiddles);
+                fft (odd, twiddles);
+
+                for (wrap<size / 2> i)
+                {
+                    let t = twiddles.at (size / 2 + i) * odd[i];
+
+                    data[i] = even[i] + t;
+                    data.at (size / 2 + i) = even[i] - t;
+                }
+            }
         }
     }
 }

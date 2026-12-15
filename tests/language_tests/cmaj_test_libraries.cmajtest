@@ -146,6 +146,93 @@ bool testFFT64()
     return true;
 }
 
+## testFunction()
+
+namespace dft
+{
+    // Compares the FFTs with a direct DFT of some arbitrary data
+    float64 getTestValue (int i, int seed)
+    {
+        return sin (i * 0.37 + seed) + float64 ((i * (seed + 3)) % 5) - 2.0;
+    }
+
+    bool complexFFTMatchesDFT<ComplexArray> (ComplexArray data)
+    {
+        let size = data.size;
+        using FloatType = ComplexArray.elementType.elementType;
+        complex64[size] expected;
+
+        for (wrap<size> i)
+            data[i] = ComplexArray.elementType (FloatType (getTestValue (i, 1)), FloatType (getTestValue (i, 2)));
+
+        for (wrap<size> bin)
+            for (wrap<size> i)
+                expected[bin] += complex64 (data[i]) * complex64 (cos (-twoPi * bin * i / size), sin (-twoPi * bin * i / size));
+
+        var original = data;
+        std::frequency::complexFFT (data);
+
+        for (wrap<size> i)
+            if (abs (data[i].real - expected[i].real) > 0.0001 * size || abs (data[i].imag - expected[i].imag) > 0.0001 * size)
+                return false;
+
+        std::frequency::complexIFFT (data);
+
+        for (wrap<size> i)
+            if (abs (data[i].real - original[i].real) > 0.0001 || abs (data[i].imag - original[i].imag) > 0.0001)
+                return false;
+
+        return true;
+    }
+
+    bool realFFTMatchesDFT<FloatArray> (FloatArray data)
+    {
+        let size = data.size;
+        FloatArray fft, ifft;
+
+        for (wrap<size> i)
+            data[i] = FloatArray.elementType (getTestValue (i, 3));
+
+        std::frequency::realOnlyForwardFFT (data, fft);
+
+        for (wrap<size / 2 + 1> bin)
+        {
+            complex64 expected;
+
+            for (wrap<size> i)
+                expected += data[i] * complex64 (cos (-twoPi * bin * i / size), sin (-twoPi * bin * i / size));
+
+            if (abs (fft.at (bin) - expected.real) > 0.0001 * size)
+                return false;
+
+            if (bin > 0 && bin < size / 2 && abs (fft.at (size / 2 + bin) - expected.imag) > 0.0001 * size)
+                return false;
+        }
+
+        std::frequency::realOnlyInverseFFT (fft, ifft);
+
+        for (wrap<size> i)
+            if (abs (data[i] - ifft[i]) > 0.0001)
+                return false;
+
+        return true;
+    }
+}
+
+bool testComplexFFT1()      { return dft::complexFFTMatchesDFT (complex32[1]()); }
+bool testComplexFFT2()      { return dft::complexFFTMatchesDFT (complex32[2]()); }
+bool testComplexFFT4()      { return dft::complexFFTMatchesDFT (complex32[4]()); }
+bool testComplexFFT8()      { return dft::complexFFTMatchesDFT (complex32[8]()); }
+bool testComplexFFT16()     { return dft::complexFFTMatchesDFT (complex32[16]()); }
+bool testComplexFFT256()    { return dft::complexFFTMatchesDFT (complex32[256]()); }
+bool testComplexFFT64_32()  { return dft::complexFFTMatchesDFT (complex64[32]()); }
+
+bool testRealFFT4()         { return dft::realFFTMatchesDFT (float32[4]()); }
+bool testRealFFT8()         { return dft::realFFTMatchesDFT (float32[8]()); }
+bool testRealFFT16()        { return dft::realFFTMatchesDFT (float32[16]()); }
+bool testRealFFT512()       { return dft::realFFTMatchesDFT (float32[512]()); }
+bool testRealFFT64_64()     { return dft::realFFTMatchesDFT (float64[64]()); }
+
 ## expectError ("5:19: error: The arrays passed to realOnlyForwardFFT() must have a size which is a power of 2")
 
 bool testFFT32()

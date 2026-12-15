@@ -160,15 +160,29 @@ namespace std::convolution (int ImpulseChannelCount = 1)
         input stream float in;
         output event complex[blockSize] out;
 
-        complex[blockSize] buffer;
+        float[blockSize] buffer;
 
         void main()
         {
             loop
             {
-                complex[blockSize] fft = buffer;
+                float[blockSize] transformed;
+                std::frequency::realOnlyForwardFFT (buffer, transformed);
 
-                std::frequency::complexFFT (fft);
+                complex[blockSize] fft;
+                fft[0] = transformed[0];
+                fft[blockSize/2] = transformed[blockSize/2];
+
+                for (wrap<blockSize/2 - 1> i)
+                {
+                    let bin = i + 1;
+                    let real = transformed.at (bin);
+                    let imag = transformed.at (blockSize/2 + bin);
+
+                    fft.at (bin) = complex (real, imag);
+                    fft.at (blockSize - bin) = complex (real, -imag);
+                }
+
                 out <- fft;
 
                 buffer[blockSize/2:] = buffer[:blockSize/2];
@@ -191,11 +205,18 @@ namespace std::convolution (int ImpulseChannelCount = 1)
 
         event in (const complex[blockSize]& data)
         {
-            buffer = data;
-            std::frequency::complexIFFT (buffer);
+            float[blockSize] packed;
+
+            for (wrap<blockSize/2 + 1> i)
+                packed.at (i) = data.at (i).real;
+
+            for (wrap<blockSize/2 - 1> i)
+                packed.at (blockSize/2 + 1 + i) = data.at (i + 1).imag;
+
+            std::frequency::realOnlyInverseFFT (packed, buffer);
         }
 
-        complex[blockSize] buffer;
+        float[blockSize] buffer;
 
         void main()
         {
@@ -203,7 +224,7 @@ namespace std::convolution (int ImpulseChannelCount = 1)
 
             loop
             {
-                out <- buffer[i++].real;
+                out <- buffer[i++];
                 advance();
             }
         }
@@ -217,20 +238,41 @@ namespace std::convolution (int ImpulseChannelCount = 1)
 
         event in (const complex[blockSize]& newBlock)
         {
-            blockData[currentBlock] = newBlock;
+            for (wrap<vectorsPerBlock> v)
+                for (wrap<binsPerVector> b)
+                    blockData[currentBlock, v][b] = newBlock.at (v * binsPerVector + b);
 
-            complex[blockSize] result;
+            blockNyquist[currentBlock] = newBlock[halfSize];
+
+            float<binsPerVector>[vectorsPerBlock] resultReal, resultImag;
+            complex resultNyquist;
 
             for (int block = 0; block < activeBlocks; block++)
             {
                 let impulseBlock = wrap<numBlocks> (block);
                 let dataBlock = wrap<numBlocks> (block + currentBlock);
 
-                for (wrap<blockSize> i = 0; i <= blockSize/2; i++)
-                    result[i] += blockData[dataBlock, i] * impulseFFT[impulseBlock, i];
+                for (wrap<vectorsPerBlock> v)
+                {
+                    let d = blockData[dataBlock, v];
+                    let h = impulseFFT[impulseBlock, v];
+
+                    resultReal[v] = resultReal[v] + d.real * h.real - d.imag * h.imag;
+                    resultImag[v] = resultImag[v] + d.real * h.imag + d.imag * h.real;
+                }
+
+                resultNyquist += blockNyquist[dataBlock] * impulseNyquist[impulseBlock];
             }
 
-            for (wrap<blockSize/2> i = 1)
+            complex[blockSize] result;
+
+            for (wrap<vectorsPerBlock> v)
+                for (wrap<binsPerVector> b)
+                    result.at (v * binsPerVector + b) = complex (resultReal[v][b], resultImag[v][b]);
+
+            result[halfSize] = resultNyquist;
+
+            for (wrap<halfSize> i = 1)
                 result.at (blockSize - i) = complex32 (result[i].real, -result[i].imag);
 
             currentBlock--;
@@ -240,28 +282,46 @@ namespace std::convolution (int ImpulseChannelCount = 1)
 
         event impulseData (ImpulseChannel impulse)
         {
-            activeBlocks = min (impulse.data.size / (blockSize / 2), numBlocks);
+            activeBlocks = min (impulse.data.size / halfSize, numBlocks);
 
             for (int block = 0; block < activeBlocks; block++)
             {
-                complex[blockSize] impulseSlice;
+                float[blockSize] impulseSlice, transformed;
 
-                int startFrame = block * (blockSize / 2);
+                int startFrame = block * halfSize;
 
-                for (wrap<blockSize/2> i)
+                for (wrap<halfSize> i)
                     if ((startFrame + i) < impulse.data.size)
                         impulseSlice[i] = impulse.get (startFrame + i);
 
-                impulseFFT.at (block) = impulseSlice;
-                std::frequency::complexFFT (impulseFFT.at (block));
+                std::frequency::realOnlyForwardFFT (impulseSlice, transformed);
+
+                let impulseBlock = wrap<numBlocks> (block);
+
+                for (wrap<vectorsPerBlock> v)
+                {
+                    for (wrap<binsPerVector> b)
+                    {
+                        let bin = v * binsPerVector + b;
+                        impulseFFT[impulseBlock, v][b] = complex (transformed.at (bin), bin == 0 ? 0.0f : transformed.at (halfSize + bin));
+                    }
+                }
+
+                impulseNyquist[impulseBlock] = transformed[halfSize];
             }
         }
 
-        int activeBlocks = 0;
+        // Only bins 0 to blockSize/2 are used, as the spectra of real signals are conjugate-symmetric.
+        // All but the last of these are held in vectors of binsPerVector bins.
+        let halfSize = blockSize / 2;
+        let binsPerVector = halfSize < 8 ? halfSize : 8;
+        let vectorsPerBlock = halfSize / binsPerVector;
         let numBlocks = 2 * maxImpulseFrames / blockSize;
 
-        complex[numBlocks, blockSize] impulseFFT;
-        complex[numBlocks, blockSize] blockData;
+        int activeBlocks = 0;
+
+        complex<binsPerVector>[numBlocks, vectorsPerBlock] impulseFFT, blockData;
+        complex[numBlocks] impulseNyquist, blockNyquist;
 
         wrap<numBlocks> currentBlock;
     }
