@@ -479,6 +479,7 @@ private:
             case 1:    return ::llvm::CodeGenOptLevel::Less;
             case 2:    return ::llvm::CodeGenOptLevel::Default;
             case 3:    return ::llvm::CodeGenOptLevel::Aggressive;
+            case 4:    return ::llvm::CodeGenOptLevel::Aggressive;
             default:   return ::llvm::CodeGenOptLevel::Default;
         }
     }

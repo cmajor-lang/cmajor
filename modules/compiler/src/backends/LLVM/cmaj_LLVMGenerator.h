@@ -439,7 +439,17 @@ struct LLVMCodeGenerator
         auto targetMachine = getNativeTargetMachine();
 #endif
 
-        ::llvm::PassBuilder passBuilder (targetMachine.get(), pto);
+        ::llvm::PassInstrumentationCallbacks passInstrumentation;
+
+        // With fast-maths flags, Reassociate rewrites floating-point add trees as linear chains,
+        // which serialises code that sums into several independent accumulators
+        if (useFastMaths)
+            passInstrumentation.registerShouldRunOptionalPassCallback ([] (::llvm::StringRef passName, ::llvm::Any)
+            {
+                return passName != "ReassociatePass";
+            });
+
+        ::llvm::PassBuilder passBuilder (targetMachine.get(), pto, std::nullopt, &passInstrumentation);
 
         functionAnalysisManager.registerPass ([this] { return ::llvm::TargetLibraryAnalysis (createTargetLibraryInfo()); });
 
