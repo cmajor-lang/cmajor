@@ -282,7 +282,7 @@ namespace std::convolution (int ImpulseChannelCount = 1)
 
         event impulseData (ImpulseChannel impulse)
         {
-            activeBlocks = min (impulse.data.size / halfSize, numBlocks);
+            activeBlocks = min ((impulse.data.size + halfSize - 1) / halfSize, numBlocks);
 
             for (int block = 0; block < activeBlocks; block++)
             {
@@ -316,7 +316,7 @@ namespace std::convolution (int ImpulseChannelCount = 1)
         let halfSize = blockSize / 2;
         let binsPerVector = halfSize < 8 ? halfSize : 8;
         let vectorsPerBlock = halfSize / binsPerVector;
-        let numBlocks = 2 * maxImpulseFrames / blockSize;
+        let numBlocks = (maxImpulseFrames + halfSize - 1) / halfSize;
 
         int activeBlocks = 0;
 
