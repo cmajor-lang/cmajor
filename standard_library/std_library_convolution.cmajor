@@ -164,7 +164,9 @@ namespace std::convolution (int ImpulseChannelCount = 1)
 
             loop
             {
-                x[1:] = x[0:maxImpulseFrames-1];
+                if const (maxImpulseFrames > 1)
+                    x[1:] = x[0:maxImpulseFrames-1];
+
                 x[0] = in;
 
                 ImpulseType result;
