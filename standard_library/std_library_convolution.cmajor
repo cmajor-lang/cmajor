@@ -48,22 +48,45 @@ namespace std::convolution (int ImpulseChannelCount = 1)
 
         event impulseData (ImpulseType[] impulse)
         {
-            convolution1.impulseData     <- impulse[:shortBlockSize/2];
-            convolutionShort.impulseData <- impulse[shortBlockSize/2:longBlockSize/2];
-            convolutionLong.impulseData  <- impulse[longBlockSize/2:];
+            if const (useShortStage)
+            {
+                convolution1.impulseData <- impulse[:shortBlockSize/2];
+                convolutionShort.impulseData <- impulse[shortBlockSize/2:longBlockSize/2];
+            }
+            else
+            {
+                convolution1.impulseData <- impulse[:shortBlockSize];
+            }
+
+            if const (useLongStage)
+                convolutionLong.impulseData <- impulse[longBlockSize/2:];
         }
 
-        node convolution1      = TimeDomainProcessor (shortBlockSize/2);
+        // Impulses of up to shortBlockSize frames are convolved in the time domain alone, and
+        // the long stage is only used if the impulse reaches it
+        let useShortStage = maxImpulseFrames > shortBlockSize;
+        let useLongStage  = maxImpulseFrames > longBlockSize/2;
+
+        node convolution1      = TimeDomainProcessor (useShortStage ? shortBlockSize/2 : maxImpulseFrames);
         node convolutionShort  = BlockProcessor ((longBlockSize - shortBlockSize), shortBlockSize);
         node convolutionLong   = BlockProcessor (maxImpulseFrames, longBlockSize);
 
         connection
         {
-            in -> convolution1.in, convolutionShort.in, convolutionLong.in;
-
+            in -> convolution1.in;
             convolution1.out -> out;
-            convolutionShort.out -> out;
-            convolutionLong.out -> out;
+
+            if (useShortStage)
+            {
+                in -> convolutionShort.in;
+                convolutionShort.out -> out;
+            }
+
+            if (useLongStage)
+            {
+                in -> convolutionLong.in;
+                convolutionLong.out -> out;
+            }
         }
     }
 

@@ -487,6 +487,85 @@ graph G [[ main ]]
         in -> out;
 }
 
+## expectError ("7:11: error: Graphs cannot contain both event handlers and connections for the same endpoint")
+
+graph G [[ main ]]
+{
+    input event float in;
+    output event float out;
+
+    event in (float f) {}
+
+    connection
+    {
+        if (true)
+        {
+            in -> out;
+        }
+    }
+}
+
+## testProcessor()
+
+graph G [[ main ]]
+{
+    output event int out;
+
+    node source = Source;
+    node relay = Relay (true);
+
+    connection
+    {
+        source.out -> relay.in;
+        relay.out -> out;
+    }
+}
+
+graph Relay (bool connected)
+{
+    input event int in;
+    output event int out;
+
+    event in (int v)
+    {
+        pass.in <- v;
+    }
+
+    node pass = Pass;
+
+    connection
+    {
+        if (connected)
+        {
+            pass.out -> out;
+        }
+    }
+}
+
+processor Pass
+{
+    input event int in;
+    output event int out;
+
+    event in (int v)
+    {
+        out <- v;
+    }
+
+    void main() { loop advance(); }
+}
+
+processor Source
+{
+    output event int out;
+
+    void main()
+    {
+        out <- 1 <- 1 <- -1;
+        advance();
+    }
+}
+
 ## expectError ("2:21: error: Event handlers can only be declared inside a processor or graph")
 
 namespace N { event f(float f) {} }

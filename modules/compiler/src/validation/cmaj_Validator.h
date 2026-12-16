@@ -1310,11 +1310,15 @@ namespace cmaj::validation
 
         bool connectionExistsFromEndpoint (const AST::Graph& graph, std::string_view name)
         {
-            for (auto& connection: graph.connections.iterateAs<AST::Connection>())
-                if (connectionUsesNamedSource (connection, name))
-                    return true;
+            bool found = false;
 
-            return false;
+            graph.visitConnections ([&] (const AST::Connection& connection)
+            {
+                if (connectionUsesNamedSource (connection, name))
+                    found = true;
+            });
+
+            return found;
         }
 
         ptr<AST::Expression> getOptionalGetElementIndex (AST::Object& instance)
