@@ -28,12 +28,21 @@
 */
 
 /**
-    The `std::convolution` namespace is parameterised, with the `ImpulseChannelCount` specifying
-    how many channels the impulse contains.
+    The `std::convolution` namespace is parameterised by the `FrameType` of the impulse and the
+    output, which defaults to `float32`. A vector type such as `float<2>` gives an impulse with one
+    channel per element, each of which is convolved with the same single-channel input, and
+    `float64` (or e.g. `float64<2>`) performs the convolution with 64 bit precision.
 */
-namespace std::convolution (int ImpulseChannelCount = 1)
+namespace std::convolution (using FrameType = float32)
 {
-    using ImpulseType = float<ImpulseChannelCount>;
+    static_assert ((FrameType.isPrimitive || FrameType.isVector) && FrameType.primitiveType.isFloat,
+                   "FrameType must be a float32 or float64, or a vector of them");
+
+    using SampleType = FrameType.primitiveType;
+    using VectorType = FrameType.isVector ? FrameType : SampleType<1>;
+    using ComplexType = SampleType.isFloat32 ? complex32 : complex64;
+
+    let ImpulseChannelCount = VectorType.size;
 
     /// The `ZeroLatencyProcessor` uses a combination of time domain and frequency domain
     /// convolutions, using partitioning to produce a zero latency output. The `maxImpulseFrames`
@@ -42,11 +51,11 @@ namespace std::convolution (int ImpulseChannelCount = 1)
     /// block sizes
     graph ZeroLatencyProcessor (int maxImpulseFrames, int shortBlockSize = 32, int longBlockSize = 512 )
     {
-        input stream float in;
-        output stream ImpulseType out;
-        input event ImpulseType[] impulseData;
+        input stream SampleType in;
+        output stream FrameType out;
+        input event FrameType[] impulseData;
 
-        event impulseData (ImpulseType[] impulse)
+        event impulseData (FrameType[] impulse)
         {
             if const (useShortStage)
             {
@@ -92,12 +101,12 @@ namespace std::convolution (int ImpulseChannelCount = 1)
 
     struct ImpulseChannel
     {
-        ImpulseType[] data;
+        FrameType[] data;
         wrap<ImpulseChannelCount> channel;
 
-        float get (int index)
+        SampleType get (int index)
         {
-            return this.data.at (index)[this.channel];
+            return VectorType (this.data.at (index))[this.channel];
         }
     }
 
@@ -106,12 +115,12 @@ namespace std::convolution (int ImpulseChannelCount = 1)
     /// will offer lower CPU use
     graph BlockProcessor (int maxImpulseFrames, int blockSize)
     {
-        input stream float in;
-        output stream ImpulseType out;
+        input stream SampleType in;
+        output stream FrameType out;
 
-        input event ImpulseType[] impulseData;
+        input event FrameType[] impulseData;
 
-        event impulseData (ImpulseType[] impulse)
+        event impulseData (FrameType[] impulse)
         {
             for (wrap<ImpulseChannelCount> channel)
                 conv[channel].impulseData <- ImpulseChannel (impulse, channel);
@@ -121,46 +130,46 @@ namespace std::convolution (int ImpulseChannelCount = 1)
         node conv = Convolve (maxImpulseFrames, blockSize)[ImpulseChannelCount];
         node ifft = iFFT (blockSize)[ImpulseChannelCount];
 
-        float<N> arrayToVector<N> (float[N] a)
+        FrameType toFrame (SampleType[ImpulseChannelCount] a)
         {
-            float<N> v;
+            VectorType v;
 
-            for (wrap<N> i)
+            for (wrap<ImpulseChannelCount> i)
                 v[i] = a[i];
 
-            return v;
+            return FrameType (v);
         }
 
         connection
         {
             in -> fft -> conv.in;
             conv.out -> ifft;
-            arrayToVector (ifft.out) -> out;
+            toFrame (ifft.out) -> out;
         }
     }
 
     /// A simple time domain convolution algorithm. This will be costly to execute for longer impulses
     processor TimeDomainProcessor (int maxImpulseFrames)
     {
-        input stream float in;
-        output stream ImpulseType out;
-        input event ImpulseType[] impulseData;
+        input stream SampleType in;
+        output stream FrameType out;
+        input event FrameType[] impulseData;
 
-        event impulseData (ImpulseType[] v)
+        event impulseData (FrameType[] v)
         {
-            impulse = 0.0f;
+            impulse = ();
 
             for (wrap<ImpulseChannelCount> channel)
                 for (wrap<maxImpulseFrames> i)
                     if (i < v.size)
-                        impulse[channel][i] = v[i][channel];
+                        impulse[channel][i] = VectorType (v[i])[channel];
         }
 
-        float<maxImpulseFrames>[ImpulseChannelCount] impulse;
+        SampleType<maxImpulseFrames>[ImpulseChannelCount] impulse;
 
         void main()
         {
-            float<maxImpulseFrames> x;
+            SampleType<maxImpulseFrames> x;
 
             loop
             {
@@ -169,12 +178,12 @@ namespace std::convolution (int ImpulseChannelCount = 1)
 
                 x[0] = in;
 
-                ImpulseType result;
+                VectorType result;
 
                 for (wrap<ImpulseChannelCount> i)
                     result[i] = sum (x * impulse[i]);
 
-                out <- result;
+                out <- FrameType (result);
                 advance();
             }
         }
@@ -182,19 +191,19 @@ namespace std::convolution (int ImpulseChannelCount = 1)
 
     processor FFT (int blockSize)
     {
-        input stream float in;
-        output event complex[blockSize] out;
+        input stream SampleType in;
+        output event ComplexType[blockSize] out;
 
-        float[blockSize] buffer;
+        SampleType[blockSize] buffer;
 
         void main()
         {
             loop
             {
-                float[blockSize] transformed;
+                SampleType[blockSize] transformed;
                 std::frequency::realOnlyForwardFFT (buffer, transformed);
 
-                complex[blockSize] fft;
+                ComplexType[blockSize] fft;
                 fft[0] = transformed[0];
                 fft[blockSize/2] = transformed[blockSize/2];
 
@@ -204,8 +213,8 @@ namespace std::convolution (int ImpulseChannelCount = 1)
                     let real = transformed.at (bin);
                     let imag = transformed.at (blockSize/2 + bin);
 
-                    fft.at (bin) = complex (real, imag);
-                    fft.at (blockSize - bin) = complex (real, -imag);
+                    fft.at (bin) = ComplexType (real, imag);
+                    fft.at (blockSize - bin) = ComplexType (real, -imag);
                 }
 
                 out <- fft;
@@ -225,12 +234,12 @@ namespace std::convolution (int ImpulseChannelCount = 1)
 
     processor iFFT (int blockSize)
     {
-        input event complex[blockSize] in;
-        output stream float out;
+        input event ComplexType[blockSize] in;
+        output stream SampleType out;
 
-        event in (const complex[blockSize]& data)
+        event in (const ComplexType[blockSize]& data)
         {
-            float[blockSize] packed;
+            SampleType[blockSize] packed;
 
             for (wrap<blockSize/2 + 1> i)
                 packed.at (i) = data.at (i).real;
@@ -241,7 +250,7 @@ namespace std::convolution (int ImpulseChannelCount = 1)
             std::frequency::realOnlyInverseFFT (packed, buffer);
         }
 
-        float[blockSize] buffer;
+        SampleType[blockSize] buffer;
 
         void main()
         {
@@ -257,11 +266,11 @@ namespace std::convolution (int ImpulseChannelCount = 1)
 
     processor Convolve (int maxImpulseFrames, int blockSize)
     {
-        input event complex[blockSize] in;
-        output event complex[blockSize] out;
+        input event ComplexType[blockSize] in;
+        output event ComplexType[blockSize] out;
         input event ImpulseChannel impulseData;
 
-        event in (const complex[blockSize]& newBlock)
+        event in (const ComplexType[blockSize]& newBlock)
         {
             for (wrap<vectorsPerBlock> v)
                 for (wrap<binsPerVector> b)
@@ -269,8 +278,8 @@ namespace std::convolution (int ImpulseChannelCount = 1)
 
             blockNyquist[currentBlock] = newBlock[halfSize];
 
-            float<binsPerVector>[vectorsPerBlock] resultReal, resultImag;
-            complex resultNyquist;
+            SampleType<binsPerVector>[vectorsPerBlock] resultReal, resultImag;
+            ComplexType resultNyquist;
 
             for (int block = 0; block < activeBlocks; block++)
             {
@@ -289,16 +298,16 @@ namespace std::convolution (int ImpulseChannelCount = 1)
                 resultNyquist += blockNyquist[dataBlock] * impulseNyquist[impulseBlock];
             }
 
-            complex[blockSize] result;
+            ComplexType[blockSize] result;
 
             for (wrap<vectorsPerBlock> v)
                 for (wrap<binsPerVector> b)
-                    result.at (v * binsPerVector + b) = complex (resultReal[v][b], resultImag[v][b]);
+                    result.at (v * binsPerVector + b) = ComplexType (resultReal[v][b], resultImag[v][b]);
 
             result[halfSize] = resultNyquist;
 
             for (wrap<halfSize> i = 1)
-                result.at (blockSize - i) = complex32 (result[i].real, -result[i].imag);
+                result.at (blockSize - i) = ComplexType (result[i].real, -result[i].imag);
 
             currentBlock--;
 
@@ -311,7 +320,7 @@ namespace std::convolution (int ImpulseChannelCount = 1)
 
             for (int block = 0; block < activeBlocks; block++)
             {
-                float[blockSize] impulseSlice, transformed;
+                SampleType[blockSize] impulseSlice, transformed;
 
                 int startFrame = block * halfSize;
 
@@ -328,7 +337,7 @@ namespace std::convolution (int ImpulseChannelCount = 1)
                     for (wrap<binsPerVector> b)
                     {
                         let bin = v * binsPerVector + b;
-                        impulseFFT[impulseBlock, v][b] = complex (transformed.at (bin), bin == 0 ? 0.0f : transformed.at (halfSize + bin));
+                        impulseFFT[impulseBlock, v][b] = ComplexType (transformed.at (bin), bin == 0 ? SampleType() : transformed.at (halfSize + bin));
                     }
                 }
 
@@ -345,8 +354,8 @@ namespace std::convolution (int ImpulseChannelCount = 1)
 
         int activeBlocks = 0;
 
-        complex<binsPerVector>[numBlocks, vectorsPerBlock] impulseFFT, blockData;
-        complex[numBlocks] impulseNyquist, blockNyquist;
+        ComplexType<binsPerVector>[numBlocks, vectorsPerBlock] impulseFFT, blockData;
+        ComplexType[numBlocks] impulseNyquist, blockNyquist;
 
         wrap<numBlocks> currentBlock;
     }
