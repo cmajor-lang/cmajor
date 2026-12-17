@@ -1,0 +1,12 @@
+{
+    "CmajorVersion":    1,
+    "ID":               "com.your_name.your_patch_ID",
+    "version":          "1.0",
+    "name":             "Model",
+    "description":      "Synthetic Sequential test model",
+    "category":         "effect",
+    "manufacturer":     "Your Company Goes Here",
+    "isInstrument":     false,
+
+    "source":           [ "nam.cmajor", "model.cmajor" ]
+}

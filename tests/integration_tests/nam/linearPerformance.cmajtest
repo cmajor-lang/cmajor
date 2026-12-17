@@ -1,0 +1,264 @@
+//  //
+//  //     ,ad888ba,                                88
+//  //    d8"'    "8b
+//  //   d8            88,dPba,,adPba,   ,adPPYba,  88      The Cmajor Language
+//  //   88            88P'  "88"   "8a        '88  88
+//  //   Y8,           88     88     88  ,adPPPP88  88      (c)2026 Cmajor Software Ltd
+//  //    Y8a.   .a8P  88     88     88  88,   ,88  88      https://cmajor.dev
+//  //     '"Y888Y"'   88     88     88  '"8bbP"Y8  88
+//  //                                             ,88
+//  //
+
+// Compares the performance of the NAM layer library's nam::layer::Linear, which uses an FFT
+// convolution, with a direct convolution (direct::Linear, defined below), over a range of
+// impulse response lengths. Each length is compiled with each implementation, and the
+// utilisation (% of one core) of each is logged, followed by a table comparing them.
+// Run with `cmaj test --singleThread linearPerformance.cmajtest`.
+//
+// In the test source, IMPLEMENTATION is replaced by the implementation's qualified name, the
+// parameter (IR_LENGTH) by the length, and WEIGHTS by a list of that many weights plus a bias.
+
+function linearPerformanceTest (options)
+{
+    var testSection = getCurrentTestSection();
+
+    if (getEngineName() != "llvm")
+    {
+        testSection.reportUnsupported ("engine type " + getEngineName() + " not supported");
+        return;
+    }
+
+    function replaceAll (text, token, value)
+    {
+        return text.split (token).join (value);
+    }
+
+    function getWeights (length)
+    {
+        var weights = [];
+
+        for (var i = 0; i < length; i++)
+            weights.push ((Math.exp (-6.0 * i / length) * (((i * 7919) % 13) - 6) / (6.0 * Math.sqrt (length))).toFixed (7) + "f");
+
+        weights.push ("0.01f");
+        return weights.join (", ");
+    }
+
+    function measure (paramValue, implementation)
+    {
+        var program = new Program();
+
+        var source = testSection.source + testSection.globalSource;
+        source = replaceAll (source, "IMPLEMENTATION", implementation);
+        source = replaceAll (source, "WEIGHTS", getWeights (paramValue));
+        source = replaceAll (source, options.parameter, paramValue);
+
+        var parseTime = program.parse (source);
+
+        if (isError (parseTime))
+            return parseTime;
+
+        var engine = createEngine (options);
+        updateBuildSettings (engine, options.frequency, options.blockSize, true, options);
+
+        if (engine.getBuildSettings().optimisationLevel == 0)
+            return "O0";
+
+        var loadTime = engine.load (program);
+
+        if (isError (loadTime))
+            return loadTime;
+
+        var inputEndpoints = engine.getInputEndpoints();
+
+        for (var i = 0; i < inputEndpoints.length; i++)
+            inputEndpoints[i].handle = engine.getEndpointHandle (inputEndpoints[i].endpointID);
+
+        var linkTime = engine.link (program);
+
+        if (isError (linkTime))
+            return linkTime;
+
+        var performer = engine.createPerformer();
+        var inputFrames = [];
+
+        for (var i = 0; i < options.blockSize; i++)
+            inputFrames[i] = i / options.blockSize;
+
+        performer.setBlockSize (options.blockSize);
+
+        for (var i = 0; i < inputEndpoints.length; i++)
+            if (inputEndpoints[i].endpointType == "stream")
+                performer.setInputFrames (inputEndpoints[i].handle, inputFrames);
+
+        var runtime = performer.calculateRenderPerformance (options.blockSize, options.samplesToRender);
+        var utilisation = 100.0 * options.frequency * runtime / options.samplesToRender;
+
+        testSection.logMessage (implementation + ", " + options.parameter + ": " + paramValue
+                                 + ", link time " + linkTime.toFixed (3) + "s, utilisation = " + utilisation.toFixed (3));
+
+        return utilisation;
+    }
+
+    function pad (text, width)
+    {
+        text = String (text);
+
+        while (text.length < width)
+            text = " " + text;
+
+        return text;
+    }
+
+    var rows = [];
+
+    for (var paramValue = options.parameterMin; paramValue <= options.parameterMax; paramValue *= options.parameterMultiplier)
+    {
+        var row = { paramValue: paramValue, results: [] };
+
+        for (var i = 0; i < options.implementations.length; i++)
+        {
+            var results = measure (paramValue, options.implementations[i]);
+
+            if (results == "O0")
+            {
+                testSection.reportUnsupported ("Test disabled for --O0 as it will take too long");
+                return;
+            }
+
+            if (isError (results))
+            {
+                testSection.reportFail (results);
+                return;
+            }
+
+            row.results.push (results);
+        }
+
+        rows.push (row);
+    }
+
+    var header = pad (options.parameter, 10);
+
+    for (var i = 0; i < options.implementations.length; i++)
+        header += pad (options.implementations[i], 20);
+
+    testSection.logMessage ("");
+    testSection.logMessage ("Utilisation (%) at block size " + options.blockSize + ":");
+    testSection.logMessage (header + pad ("ratio", 10));
+
+    for (var r = 0; r < rows.length; r++)
+    {
+        var line = pad (rows[r].paramValue, 10);
+
+        for (var i = 0; i < rows[r].results.length; i++)
+            line += pad (rows[r].results[i].toFixed (3), 20);
+
+        var first = rows[r].results[0];
+        var last = rows[r].results[rows[r].results.length - 1];
+
+        testSection.logMessage (line + pad ((first / last).toFixed (2), 10));
+    }
+
+    testSection.reportSuccess();
+}
+
+## global ("tests/linear/patch/nam.cmajor")
+
+## linearPerformanceTest ({ frequency:48000, blockSize:64, samplesToRender:240000, parameter: "IR_LENGTH", parameterMin: 8, parameterMax: 1024, parameterMultiplier: 2, implementations: ["direct::Linear", "n::layer::Linear"] })
+
+graph Test [[ main ]]
+{
+    input stream float<1> in;
+    output stream float<1> out;
+
+    namespace n = nam (float);
+
+    node linear = IMPLEMENTATION (1, 1, IR_LENGTH, true, IR_LENGTH + 1, weights);
+
+    connection
+    {
+        in -> linear;
+        linear -> out;
+    }
+
+    let weights = float[IR_LENGTH + 1] (WEIGHTS);
+}
+
+/// An impulse response (FIR filter), matching nam::Linear's direct implementation.
+///
+/// The weights are the impulse response(s), first tap first, followed by the bias(es).
+/// With equal channel counts, one response is applied to every channel and there's a
+/// single bias. Otherwise one side must have a single channel, and there's a response
+/// for each channel of the other side, and a bias for each output.
+namespace direct
+{
+    using floatType = float32;
+
+    processor Linear (int inChannels, int outChannels, int receptiveField, bool hasBias,
+                      int numWeights, floatType[numWeights] weights, floatType[inChannels] prewarmInput = 0)
+    {
+        input stream floatType<inChannels> in;
+        output stream floatType<outChannels> out;
+
+        let equalChannels = inChannels == outChannels;
+        let numKernels = equalChannels ? 1 : max (inChannels, outChannels);
+        let numBiases = equalChannels ? 1 : outChannels;
+
+        static_assert (equalChannels || inChannels == 1 || outChannels == 1,
+                       "Linear needs equal channel counts or a single input or output channel");
+        static_assert (numWeights == receptiveField * numKernels + (hasBias ? numBiases : 0),
+                       "Wrong number of weights for this Linear");
+
+        // kernels[t] holds tap t of each path's response, indexed by the many-channel side
+        floatType<(equalChannels ? 1 : numKernels)>[receptiveField] kernels;
+        floatType<outChannels> bias;
+        floatType<inChannels>[receptiveField] history;
+        wrap<receptiveField> pos;
+
+        void init()
+        {
+            for (int k = 0; k < numKernels; ++k)
+                for (wrap<receptiveField> t)
+                    kernels[t].at (k) = floatType (weights.at (k * receptiveField + t));
+
+            if const (hasBias)
+                for (wrap<outChannels> o)
+                    bias[o] = floatType (weights.at (receptiveField * numKernels + (equalChannels ? 0 : o)));
+
+            floatType<inChannels> x;
+
+            for (wrap<inChannels> i)
+                x[i] = prewarmInput[i];
+
+            for (wrap<receptiveField> t)
+                history[t] = x;
+        }
+
+        void main()
+        {
+            loop
+            {
+                history[pos] = in;
+                var result = bias;
+
+                // Oldest sample first, like nam::Linear's dot product
+                for (int t = receptiveField - 1; t >= 0; --t)
+                {
+                    let x = history[wrap<receptiveField> (pos + receptiveField - t)];
+
+                    if const (equalChannels)
+                        result += kernels.at (t)[0] * x;
+                    else if const (inChannels == 1)
+                        result += kernels.at (t) * x[0];
+                    else
+                        result[0] += sum (kernels.at (t) * x);
+                }
+
+                pos++;
+                out <- result;
+                advance();
+            }
+        }
+    }
+}

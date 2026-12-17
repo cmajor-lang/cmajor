@@ -1,0 +1,833 @@
+//
+//     ,ad888ba,                              88
+//    d8"'    "8b
+//   d8            88,dba,,adba,   ,aPP8A.A8  88     The Cmajor Toolkit
+//   Y8,           88    88    88  88     88  88
+//    Y8a.   .a8P  88    88    88  88,   ,88  88     (C)2024 Cmajor Software Ltd
+//     '"Y888Y"'   88    88    88  '"8bbP"Y8  88     https://cmajor.dev
+//                                           ,88
+//                                        888P"
+//
+//  The Cmajor project is subject to commercial or open-source licensing.
+//  You may use it under the terms of the GPLv3 (see www.gnu.org/licenses), or
+//  visit https://cmajor.dev to learn about our commercial licence options.
+//
+//  CMAJOR IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL WARRANTIES, WHETHER
+//  EXPRESSED OR IMPLIED, INCLUDING MERCHANTABILITY AND FITNESS FOR PURPOSE, ARE
+//  DISCLAIMED.
+
+
+function parameterisedPerformanceTest (options)
+{
+    var testSection = getCurrentTestSection();
+
+    if (getEngineName() != "llvm")
+    {
+        testSection.reportUnsupported ("engine type " + getEngineName() + " not supported");
+        return;
+    }
+
+    for (var paramValue = options.parameterMin; paramValue <= options.parameterMax; paramValue += options.parameterStep)
+    {
+        var program = new Program();
+
+        var source = testSection.source + testSection.globalSource;
+        var modifiedSource = source.replace (options.parameter, paramValue);
+
+        var parseTime = program.parse (modifiedSource);
+
+        if (isError (parseTime))
+        {
+            testSection.reportFail (parseTime);
+            return;
+        }
+
+        var engine = createEngine (options);
+
+        updateBuildSettings (engine, options.sampleRate, options.maxBlockSize, true, options);
+
+        if (engine.getBuildSettings().optimisationLevel == 0)
+        {
+            testSection.reportUnsupported ("Test disabled for --O0 as it will take too long");
+            return;
+        }
+
+        var loadTime = engine.load (program);
+
+        if (isError (loadTime))
+        {
+            testSection.reportFail (loadTime);
+            return;
+        }
+
+        var inputEndpoints = engine.getInputEndpoints();
+
+        for (var i = 0; i < inputEndpoints.length; i++)
+            inputEndpoints[i].handle = engine.getEndpointHandle (inputEndpoints[i].endpointID);
+
+        var outputEndpoints = engine.getOutputEndpoints();
+
+        for (var i = 0; i < outputEndpoints.length; i++)
+            outputEndpoints[i].handle = engine.getEndpointHandle (outputEndpoints[i].endpointID);
+
+        var linkTime = engine.link (program);
+
+        if (isError (linkTime))
+        {
+            if (linkTime.message == "Language feature not yet implemented: cpp performer on windows!")
+                testSection.reportUnsupported (linkTime);
+            else
+                testSection.reportFail (linkTime);
+
+            return;
+        }
+
+        var totalTime = parseTime + loadTime + linkTime;
+        var performer = engine.createPerformer();
+        var blockSize = options.minBlockSize;
+        var inputFrames = [];
+
+        for (var i = 0; i < options.maxBlockSize; i++)
+            inputFrames[i] = i / options.maxBlockSize;
+
+        while (blockSize <= options.maxBlockSize)
+        {
+            performer.setBlockSize (blockSize);
+
+            for (var i = 0; i < inputEndpoints.length; i++)
+            {
+                if (inputEndpoints[i].endpointType == "stream")
+                    performer.setInputFrames (inputEndpoints[i].handle,
+                                            inputFrames.slice (0, blockSize));
+            }
+
+            var runtime = performer.calculateRenderPerformance (blockSize, options.samplesToRender);
+            var framesPerSec = options.samplesToRender / runtime;
+            var utilisation = 100.0 * options.frequency / framesPerSec;
+
+            testSection.logMessage ("Param: " + paramValue + ", Block size " + blockSize + ", runtime " + runtime + ", frames/sec = "
+                                    + framesPerSec.toFixed(0) + " utilisation = " + utilisation.toFixed (2));
+            blockSize *= 2;
+        }
+    }
+
+    testSection.reportSuccess();
+}
+
+// Renders options.frames frames of a processor whose first output is a stream of errors, and
+// passes if none of them exceeds options.tolerance
+function testConvolutionAccuracy (options)
+{
+    let testSection = getCurrentTestSection();
+    let engine = buildEngineWithLoadedProgram (testSection, options, {});
+
+    if (isError (engine))
+    {
+        testSection.reportFail (engine);
+        return;
+    }
+
+    let outputs = engine.getOutputEndpoints();
+    let resultHandle = engine.getEndpointHandle (outputs[0].endpointID);
+    let error = engine.link();
+
+    if (isError (error))
+    {
+        testSection.reportFail (error);
+        return;
+    }
+
+    let performer = engine.createPerformer();
+    let blockSize = 500;
+    let maxError = 0;
+
+    performer.setBlockSize (blockSize);
+
+    for (let frame = 0; frame < options.frames; frame += blockSize)
+    {
+        error = performer.advance();
+
+        if (isError (error))
+        {
+            testSection.reportFail (error);
+            return;
+        }
+
+        let results = performer.getOutputFrames (resultHandle);
+
+        for (let i = 0; i < results.length; ++i)
+            if (! (results[i] <= maxError))
+                maxError = results[i];
+    }
+
+    if (maxError <= options.tolerance)
+        testSection.reportSuccess();
+    else
+        testSection.reportFail ("Max error " + maxError + " exceeds " + options.tolerance);
+}
+
+## global
+
+namespace my::convolution (int ImpulseChannelCount = 1)
+{
+    using ImpulseType = float<ImpulseChannelCount>;
+
+    /// A simple time domain convolution algorithm. This will be costly to execute for longer impulses
+    processor TimeDomainProcessor (int maxImpulseFrames)
+    {
+        input stream float in;
+        output stream ImpulseType out;
+        input event ImpulseType[] impulseData;
+
+        event impulseData (ImpulseType[] newImpulse)
+        {
+            impulseLength = min (newImpulse.size, maxImpulseFrames);
+
+            for (int i = 0; i < impulseLength; i++)
+                impulse.at (i) = newImpulse.at (i);
+        }
+
+        ImpulseType[maxImpulseFrames] impulse;
+        float[maxImpulseFrames] history;
+        wrap<maxImpulseFrames> writePos;
+        int impulseLength;
+
+        void main()
+        {
+            loop
+            {
+                history[writePos] = in;
+
+                ImpulseType result;
+                var readPos = writePos;
+
+                for (int i = 0; i < impulseLength; i++)
+                    result += impulse.at (i) * history[readPos--];
+
+                out <- result;
+                writePos++;
+                advance();
+            }
+        }
+    }
+}
+
+// Convolves a unit impulse with a ZeroLatencyProcessor of the given length, and outputs 1 for
+// each frame of the response (plus a few frames after it) that's correct, 0 if not, then -1
+graph ZeroLatencyCheck (int length)
+{
+    output stream int out;
+
+    node source = ImpulseSource (length);
+    node convolution = std::convolution::ZeroLatencyProcessor (length);
+    node check = ImpulseCheck (length);
+
+    connection
+    {
+        source.impulse -> convolution.impulseData;
+        source.out -> convolution.in;
+        convolution.out -> check.in;
+        check.out -> out;
+    }
+}
+
+namespace test_impulse
+{
+    float getTap (int i)
+    {
+        return float (i + 1) * 0.125f;
+    }
+}
+
+processor ImpulseSource (int length)
+{
+    output event float[] impulse;
+    output stream float out;
+
+    float[length] data;
+
+    void main()
+    {
+        for (wrap<length> i)
+            data[i] = test_impulse::getTap (i);
+
+        impulse <- data;
+        out <- 1.0f;
+        advance();
+
+        loop
+            advance();
+    }
+}
+
+processor ImpulseCheck (int length)
+{
+    input stream float in;
+    output stream int out;
+
+    void main()
+    {
+        for (int i = 0; i < length + 4; ++i)
+        {
+            let expected = i < length ? test_impulse::getTap (i) : 0.0f;
+            out <- abs (in - expected) < 1.0e-3f ? 1 : 0;
+            advance();
+        }
+
+        loop
+        {
+            out <- -1;
+            advance();
+        }
+    }
+}
+
+namespace test_signal
+{
+    /// A deterministic pseudo-random value between -1 and 1
+    float64 noise (int index, int seed)
+    {
+        var x = int64 (index) * 7919 + int64 (seed) * 104729 + 1;
+
+        for (int i = 0; i < 3; ++i)
+            x = (x * 48271) % 2147483647;
+
+        return float64 (x) / 1073741823.5 - 1.0;
+    }
+
+    float64 getInput (int frame)                 { return noise (frame, 0); }
+    float64 getTap (int index, int channel)      { return noise (index, channel + 1); }
+}
+
+// Sends a pseudo-random impulse of the given length, followed by a pseudo-random input signal
+processor NoiseSource (using FrameType, int length)
+{
+    output event FrameType[] impulse;
+    output stream FrameType.primitiveType out;
+
+    using SampleType = FrameType.primitiveType;
+    using VectorType = FrameType.isVector ? FrameType : SampleType<1>;
+
+    FrameType[length] data;
+
+    void main()
+    {
+        for (wrap<length> i)
+        {
+            VectorType taps;
+
+            for (wrap<VectorType.size> c)
+                taps[c] = SampleType (test_signal::getTap (i, c));
+
+            data[i] = FrameType (taps);
+        }
+
+        impulse <- data;
+
+        for (int frame = 0;; ++frame)
+        {
+            out <- SampleType (test_signal::getInput (frame));
+            advance();
+        }
+    }
+}
+
+// Outputs the largest absolute difference across the channels between its input and a direct
+// float64 convolution of the NoiseSource signals, delayed by the given latency
+processor ReferenceCheck (using FrameType, int length, int latency)
+{
+    input stream FrameType in;
+    output stream float64 out;
+
+    using SampleType = FrameType.primitiveType;
+    using VectorType = FrameType.isVector ? FrameType : SampleType<1>;
+    let channels = VectorType.size;
+
+    float64[channels, length] impulse;
+    float64[length] history;
+
+    void init()
+    {
+        for (wrap<length> i)
+            for (wrap<channels> c)
+                impulse[c, i] = float64 (SampleType (test_signal::getTap (i, c)));
+    }
+
+    void main()
+    {
+        wrap<length> writePos;
+
+        for (int frame = -latency;; ++frame)
+        {
+            history[writePos] = frame < 0 ? 0.0 : float64 (SampleType (test_signal::getInput (frame)));
+            float64 maxError = 0;
+
+            for (wrap<channels> c)
+            {
+                float64 expected = 0;
+                var readPos = writePos;
+
+                for (wrap<length> i)
+                    expected += impulse[c, i] * history[readPos--];
+
+                maxError = max (maxError, abs (float64 (VectorType (in)[c]) - expected));
+            }
+
+            out <- maxError;
+            writePos++;
+            advance();
+        }
+    }
+}
+
+// Convolves a pseudo-random signal and impulse of the given length with the Convolution processor,
+// and outputs its error against a direct float64 convolution
+graph AccuracyCheck (using FrameType, int length, int latency, processor Convolution)
+{
+    output stream float64 out;
+
+    node source = NoiseSource (FrameType, length);
+    node convolution = Convolution;
+    node check = ReferenceCheck (FrameType, length, latency);
+
+    connection
+    {
+        source.impulse -> convolution.impulseData;
+        source.out -> convolution.in;
+        convolution.out -> check.in;
+        check.out -> out;
+    }
+}
+
+## testProcessor()
+
+graph Test [[ main ]] { output stream int out; node c = ZeroLatencyCheck (1); connection c.out -> out; }
+
+## testProcessor()
+
+graph Test [[ main ]] { output stream int out; node c = ZeroLatencyCheck (2); connection c.out -> out; }
+
+## testProcessor()
+
+graph Test [[ main ]] { output stream int out; node c = ZeroLatencyCheck (16); connection c.out -> out; }
+
+## testProcessor()
+
+graph Test [[ main ]] { output stream int out; node c = ZeroLatencyCheck (17); connection c.out -> out; }
+
+## testProcessor()
+
+graph Test [[ main ]] { output stream int out; node c = ZeroLatencyCheck (32); connection c.out -> out; }
+
+## testProcessor()
+
+graph Test [[ main ]] { output stream int out; node c = ZeroLatencyCheck (33); connection c.out -> out; }
+
+## testProcessor()
+
+graph Test [[ main ]] { output stream int out; node c = ZeroLatencyCheck (64); connection c.out -> out; }
+
+## testProcessor()
+
+graph Test [[ main ]] { output stream int out; node c = ZeroLatencyCheck (90); connection c.out -> out; }
+
+## testConvolutionAccuracy ({ frames: 3000, tolerance: 1.0e-3 })
+
+graph Test [[ main ]] { output stream float64 out; node c = AccuracyCheck (float32, 1000, 0, std::convolution::ZeroLatencyProcessor (1000, 32, 256)); connection c.out -> out; }
+
+## testConvolutionAccuracy ({ frames: 3000, tolerance: 1.0e-3 })
+
+graph Test [[ main ]] { output stream float64 out; node c = AccuracyCheck (float<2>, 1000, 0, std::convolution (float<2>)::ZeroLatencyProcessor (1000, 32, 256)); connection c.out -> out; }
+
+## testConvolutionAccuracy ({ frames: 3000, tolerance: 1.0e-9 })
+
+graph Test [[ main ]] { output stream float64 out; node c = AccuracyCheck (float64, 1, 0, std::convolution (float64)::ZeroLatencyProcessor (1, 32, 256)); connection c.out -> out; }
+
+## testConvolutionAccuracy ({ frames: 3000, tolerance: 1.0e-9 })
+
+graph Test [[ main ]] { output stream float64 out; node c = AccuracyCheck (float64, 17, 0, std::convolution (float64)::ZeroLatencyProcessor (17, 32, 256)); connection c.out -> out; }
+
+## testConvolutionAccuracy ({ frames: 3000, tolerance: 1.0e-9 })
+
+graph Test [[ main ]] { output stream float64 out; node c = AccuracyCheck (float64, 33, 0, std::convolution (float64)::ZeroLatencyProcessor (33, 32, 256)); connection c.out -> out; }
+
+## testConvolutionAccuracy ({ frames: 3000, tolerance: 1.0e-9 })
+
+graph Test [[ main ]] { output stream float64 out; node c = AccuracyCheck (float64, 129, 0, std::convolution (float64)::ZeroLatencyProcessor (129, 32, 256)); connection c.out -> out; }
+
+## testConvolutionAccuracy ({ frames: 3000, tolerance: 1.0e-9 })
+
+graph Test [[ main ]] { output stream float64 out; node c = AccuracyCheck (float64, 1000, 0, std::convolution (float64)::ZeroLatencyProcessor (1000, 32, 256)); connection c.out -> out; }
+
+## testConvolutionAccuracy ({ frames: 3000, tolerance: 1.0e-9 })
+
+graph Test [[ main ]] { output stream float64 out; node c = AccuracyCheck (float64, 700, 0, std::convolution (float64)::ZeroLatencyProcessor (1000, 32, 256)); connection c.out -> out; }
+
+## testConvolutionAccuracy ({ frames: 3000, tolerance: 1.0e-9 })
+
+graph Test [[ main ]] { output stream float64 out; node c = AccuracyCheck (float64<1>, 1000, 0, std::convolution (float64<1>)::ZeroLatencyProcessor (1000, 32, 256)); connection c.out -> out; }
+
+## testConvolutionAccuracy ({ frames: 3000, tolerance: 1.0e-9 })
+
+graph Test [[ main ]] { output stream float64 out; node c = AccuracyCheck (float64<2>, 1000, 0, std::convolution (float64<2>)::ZeroLatencyProcessor (1000, 32, 256)); connection c.out -> out; }
+
+## testConvolutionAccuracy ({ frames: 3000, tolerance: 1.0e-9 })
+
+graph Test [[ main ]] { output stream float64 out; node c = AccuracyCheck (float64<3>, 2000, 0, std::convolution (float64<3>)::ZeroLatencyProcessor (2000, 64, 1024)); connection c.out -> out; }
+
+## testConvolutionAccuracy ({ frames: 3000, tolerance: 1.0e-9 })
+
+graph Test [[ main ]] { output stream float64 out; node c = AccuracyCheck (float64, 1000, 64, std::convolution (float64)::BlockProcessor (1000, 128)); connection c.out -> out; }
+
+## testConvolutionAccuracy ({ frames: 3000, tolerance: 1.0e-9 })
+
+graph Test [[ main ]] { output stream float64 out; node c = AccuracyCheck (float64<2>, 1000, 64, std::convolution (float64<2>)::BlockProcessor (1000, 128)); connection c.out -> out; }
+
+## testConvolutionAccuracy ({ frames: 3000, tolerance: 1.0e-9 })
+
+graph Test [[ main ]] { output stream float64 out; node c = AccuracyCheck (float64, 100, 0, std::convolution (float64)::TimeDomainProcessor (100)); connection c.out -> out; }
+
+## testConvolutionAccuracy ({ frames: 3000, tolerance: 1.0e-9 })
+
+graph Test [[ main ]] { output stream float64 out; node c = AccuracyCheck (float64<2>, 100, 0, std::convolution (float64<2>)::TimeDomainProcessor (100)); connection c.out -> out; }
+
+## expectError ("error: FrameType must be a float32 or float64, or a vector of them")
+
+graph Test [[ main ]] { input stream int32 in; output stream int32 out; node c = std::convolution (int32)::ZeroLatencyProcessor (100); connection { in -> c.in; c.out -> out; } }
+
+## expectError ("error: FrameType must be a float32 or float64, or a vector of them")
+
+graph Test [[ main ]] { input stream float in; output stream float<2> out; node c = std::convolution (float<2>[3])::ZeroLatencyProcessor (100); connection { in -> c.in; c.out -> out; } }
+
+## disabled runScript ({ frequency:44100, blockSize:32, samplesToRender:1000, subDir:"gen_impulse" })
+
+processor Test [[ main ]]
+{
+    output stream float out;
+    output event float[1000] impulseOut;
+    output event float<2>[1000] stereoImpulseOut;
+
+    float[1000] impulse;
+    float<2>[1000] stereoImpulse;
+
+    void init()
+    {
+        // Attenuated sine
+        float level = 1.0f;
+        float levelAttenuation = 0.99f;
+        float phase = 0.0f;
+        float phaseIncrement = float (twoPi * 1000.0 / processor.frequency);
+
+        for (wrap<1000> i)
+        {
+            impulse[i] = sin (phase) * level;
+            phase = (phase + phaseIncrement) % float (twoPi);
+            level = level * levelAttenuation;
+
+            stereoImpulse[i][0] = impulse[i];
+            stereoImpulse.at (i + 1)[1] = impulse[i];
+        }
+    }
+
+    void main()
+    {
+        impulseOut <- impulse;
+        stereoImpulseOut <- stereoImpulse;
+
+        wrap<1000> i;
+
+        loop
+        {
+            out <- impulse[i];
+            i++;
+            advance();
+        }
+    }
+}
+
+
+## runScript ({ frequency:44100, blockSize:32, samplesToRender:1000, subDir:"partitionedMono" })
+
+graph Convolver [[ main ]]
+{
+    input stream float in;
+    output stream float out;
+    input event float[1000] impulse;
+
+    node convolution   = my::convolution::TimeDomainProcessor (10000);
+
+    connection
+    {
+        impulse -> ImpulseConverter -> convolution.impulseData;
+
+        in -> convolution.in;
+        convolution.out -> out;
+    }
+}
+
+processor ImpulseConverter
+{
+    input event float[1000] impulseIn;
+    output event float[] impulseOut;
+
+    event impulseIn (float[1000] ir)
+    {
+        impulseCopy = ir;
+
+        impulseOut <- impulseCopy;
+    }
+
+    float[1000] impulseCopy;
+}
+
+
+## runScript ({ frequency:44100, blockSize:32, samplesToRender:1000, subDir:"partitionedStereo" })
+
+graph Convolver [[ main ]]
+{
+    input stream float in;
+    output stream float<2> out;
+    input event float<2>[1000] impulse;
+
+    node convolution = my::convolution (2)::TimeDomainProcessor (10000);
+
+    connection
+    {
+        impulse -> ImpulseConverter;
+        ImpulseConverter.impulseOut -> convolution.impulseData;
+
+        in -> convolution.in;
+        convolution.out -> out;
+    }
+}
+
+processor ImpulseConverter
+{
+    input event float<2>[1000] impulseIn;
+    output event float<2>[] impulseOut;
+
+    event impulseIn (float<2>[1000] ir)
+    {
+        impulseCopy = ir;
+
+        impulseOut <- impulseCopy;
+    }
+
+    float<2>[1000] impulseCopy;
+}
+
+
+## runScript ({ frequency:44100, blockSize:32, samplesToRender:1000, subDir:"partitionedMono" })
+
+graph Convolver [[ main ]]
+{
+    input stream float in;
+    output stream float out;
+    input event float[1000] impulse;
+
+    node convolution   = std::convolution::ZeroLatencyProcessor (10000, 32, 128);
+
+    connection
+    {
+        impulse -> ImpulseConverter -> convolution.impulseData;
+
+        in -> convolution.in;
+        convolution.out -> out;
+    }
+}
+
+processor ImpulseConverter
+{
+    input event float[1000] impulseIn;
+    output event float[] impulseOut;
+
+    event impulseIn (float[1000] ir)
+    {
+        impulseCopy = ir;
+
+        impulseOut <- impulseCopy;
+    }
+
+    float[1000] impulseCopy;
+}
+
+
+
+## runScript ({ frequency:44100, blockSize:32, samplesToRender:1000, subDir:"partitionedStereo" })
+
+graph Convolver [[ main ]]
+{
+    input stream float in;
+    output stream float<2> out;
+    input event float<2>[1000] impulse;
+
+    node convolution = std::convolution::ZeroLatencyProcessor (10000, 32, 128)[2];
+
+    connection
+    {
+        impulse -> ImpulseConverter;
+        ImpulseConverter.impulseOutL -> convolution[0].impulseData;
+        ImpulseConverter.impulseOutR -> convolution[1].impulseData;
+
+        in -> convolution.in;
+        float<2> (convolution[0].out, convolution[1].out) -> out;
+    }
+}
+
+processor ImpulseConverter
+{
+    input event float<2>[1000] impulseIn;
+    output event float[] impulseOutL, impulseOutR;
+
+    event impulseIn (float<2>[1000] ir)
+    {
+        for (wrap<1000> i)
+        {
+            impulseCopyL[i] = ir[i][0];
+            impulseCopyR[i] = ir[i][1];
+        }
+
+        impulseOutL <- impulseCopyL;
+        impulseOutR <- impulseCopyR;
+    }
+
+    float[1000] impulseCopyL, impulseCopyR;
+}
+
+
+## runScript ({ frequency:44100, blockSize:32, samplesToRender:1000, subDir:"partitionedStereo" })
+
+graph Convolver [[ main ]]
+{
+    input stream float in;
+    output stream float<2> out;
+    input event float<2>[1000] impulse;
+
+    node convolution = std::convolution (float<2>)::ZeroLatencyProcessor (10000, 32, 128);
+
+    connection
+    {
+        impulse -> ImpulseConverter;
+        ImpulseConverter.impulseOut -> convolution.impulseData;
+
+        in -> convolution.in;
+        convolution.out -> out;
+    }
+}
+
+processor ImpulseConverter
+{
+    input event float<2>[1000] impulseIn;
+    output event float<2>[] impulseOut;
+
+    event impulseIn (float<2>[1000] ir)
+    {
+        impulseCopy = ir;
+
+        impulseOut <- impulseCopy;
+    }
+
+    float<2>[1000] impulseCopy;
+}
+
+
+## runScript ({ frequency:44100, blockSize:32, samplesToRender:1000, subDir:"partitionedStereo" })
+
+graph Convolver [[ main ]]
+{
+    input stream float in;
+    output stream float<2> out;
+    input event float<2>[1000] impulse;
+
+    node convolution = std::convolution (float64<2>)::ZeroLatencyProcessor (10000, 32, 128);
+
+    connection
+    {
+        impulse -> ImpulseConverter;
+        ImpulseConverter.impulseOut -> convolution.impulseData;
+
+        float64 (in) -> convolution.in;
+        float<2> (convolution.out) -> out;
+    }
+}
+
+processor ImpulseConverter
+{
+    input event float<2>[1000] impulseIn;
+    output event float64<2>[] impulseOut;
+
+    event impulseIn (float<2>[1000] ir)
+    {
+        for (wrap<1000> i)
+            impulseCopy[i] = float64<2> (ir[i]);
+
+        impulseOut <- impulseCopy;
+    }
+
+    float64<2>[1000] impulseCopy;
+}
+
+
+## parameterisedPerformanceTest ({ frequency:44100, minBlockSize:64, maxBlockSize:64, samplesToRender:200000, parameter: "IR_LENGTH_SEC", parameterMin: 1, parameterMax: 5, parameterStep: 1 })
+
+graph Convolver [[ main ]]
+{
+    input stream float in;
+    output stream float<2> out;
+
+    node convolution = std::convolution::ZeroLatencyProcessor (441000, 32, 512)[2];
+
+    connection
+    {
+        ImpulseConverter.impulseOutL -> convolution[0].impulseData;
+        ImpulseConverter.impulseOutR -> convolution[1].impulseData;
+
+        in -> convolution.in;
+        float<2> (convolution[0].out, convolution[1].out) -> out;
+    }
+}
+
+processor ImpulseConverter
+{
+    output event float[] impulseOutL, impulseOutR;
+
+    void main()
+    {
+        impulseOutL <- impulse;
+        impulseOutR <- impulse;
+        advance();
+    }
+
+    float[44100 * IR_LENGTH_SEC] impulse;
+}
+
+## parameterisedPerformanceTest ({ frequency:44100, minBlockSize:64, maxBlockSize:64, samplesToRender:200000, parameter: "IR_LENGTH_SEC", parameterMin: 1, parameterMax: 5, parameterStep: 1 })
+
+graph Convolver [[ main ]]
+{
+    input stream float in;
+    output stream float<2> out;
+
+    node convolution = std::convolution (float<2>)::ZeroLatencyProcessor (441000, 32, 512);
+
+    connection
+    {
+        ImpulseConverter.impulseOut -> convolution.impulseData;
+
+        in -> convolution.in;
+        convolution.out -> out;
+    }
+}
+
+processor ImpulseConverter
+{
+    output event float<2>[] impulseOut;
+
+    void main()
+    {
+        impulseOut <- impulse;
+        advance();
+    }
+
+    float<2>[44100 * IR_LENGTH_SEC] impulse;
+}

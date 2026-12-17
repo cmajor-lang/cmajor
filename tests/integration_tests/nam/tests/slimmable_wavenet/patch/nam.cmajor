@@ -1,0 +1,1044 @@
+//
+//     ,ad888ba,                              88
+//    d8"'    "8b
+//   d8            88,dba,,adba,   ,aPP8A.A8  88     (C)2026 Cmajor Software Ltd
+//   Y8,           88    88    88  88     88  88
+//    Y8a.   .a8P  88    88    88  88,   ,88  88     https://cmajor.dev
+//     '"Y888Y"'   88    88    88  '"8bbP"Y8  88
+//                                           ,88
+//                                        888P"
+//
+//  This code may be used under either a GPLv3 or commercial
+//  license: see LICENSE.md for more details.
+
+
+/*
+    Cmajor implementations of the layers used by Neural Amp Modeler models
+    (https://github.com/sdatkinson/NeuralAmpModelerCore).
+
+    The layer processors in nam::layer are chained together in a graph, which
+    namToCmajor.py generates from a .nam model. The LSTM layers take their weights
+    as arrays shaped like NAM's matrices; the convolutional ones take their slice of
+    the model's flat weight list, which they unpack in the same order as NAM's
+    set_weights_() functions.
+
+    The building blocks that keep state (convolutions, FiLM) are structs with
+    load/process functions in parameterised namespaces, so that the composite
+    WaveNetLayer processor can use them as well as the standalone processors.
+*/
+namespace nam (using floatType = float32)
+{
+    static_assert (floatType.isFloat && floatType.isPrimitive);
+
+    /// The activation functions NAM supports (nam::activations::ActivationType).
+    /// NAM's enable_fast_tanh() replaces tanh with fastTanh everywhere, and
+    /// sigmoid with fastSigmoid in the LSTM, so namToCmajor.py does the same.
+    enum ActivationFunction
+    {
+        identity,
+        tanh,
+        fastTanh,
+        hardTanh,
+        leakyHardTanh,
+        relu,
+        leakyRelu,
+        prelu,
+        sigmoid,
+        fastSigmoid,
+        silu,
+        hardSwish,
+        softsign
+    }
+
+    /// An activation function and its parameters (nam::activations::ActivationConfig).
+    /// PReLU's per-channel slopes are passed separately, as a vector the size of the
+    /// data it's applied to.
+    struct ActivationConfig
+    {
+        ActivationFunction function;
+        floatType negativeSlope;                            // leakyRelu
+        floatType minValue, maxValue, minSlope, maxSlope;   // leakyHardTanh
+    }
+
+    namespace activations
+    {
+        T tanh<T> (const T& x)
+        {
+            return std::intrinsics::tanh (x);
+        }
+
+        /// NAM's fast_tanh() rational approximation
+        T fastTanh<T> (const T& x)
+        {
+            let ax = abs (x);
+            let x2 = x * x;
+
+            return (x * (2.45550750702956f + 2.45550750702956f * ax + (0.893229853513558f + 0.821226666969744f * ax) * x2))
+                    / (2.44506634652299f + (2.44506634652299f + x2) * abs (x + 0.814642734961073f * x * ax));
+        }
+
+        T hardTanh<T> (const T& x)
+        {
+            return max (min (x, T (1)), T (-1));
+        }
+
+        T leakyHardTanh<T> (const T& x, floatType minValue, floatType maxValue, floatType minSlope, floatType maxSlope)
+        {
+            return select (x < minValue, (x - minValue) * minSlope + minValue,
+                           select (x > maxValue, (x - maxValue) * maxSlope + maxValue, x));
+        }
+
+        T relu<T> (const T& x)
+        {
+            return max (x, T (0));
+        }
+
+        T leakyRelu<T> (const T& x, const T& negativeSlope)
+        {
+            return select (x > 0, x, x * negativeSlope);
+        }
+
+        T sigmoid<T> (const T& x)
+        {
+            return 1.0f / (1.0f + exp (-x));
+        }
+
+        /// NAM's fast_sigmoid(), which is built on fastTanh
+        T fastSigmoid<T> (const T& x)
+        {
+            return 0.5f * (fastTanh (x * 0.5f) + 1.0f);
+        }
+
+        /// aka swish
+        T silu<T> (const T& x)
+        {
+            return x * sigmoid (x);
+        }
+
+        T hardSwish<T> (const T& x)
+        {
+            return x * max (min (x + 3.0f, T (6)), T (0)) * (1.0f / 6.0f);
+        }
+
+        T softsign<T> (const T& x)
+        {
+            return x / (1.0f + abs (x));
+        }
+    }
+
+    /// Applies a configured activation function. slopes holds PReLU's per-channel
+    /// negative slopes, and is ignored by the other functions.
+    namespace activation (ActivationConfig config)
+    {
+        T apply<T> (const T& x, const T& slopes)
+        {
+            let fn = config.function;
+
+            if const (fn == ActivationFunction::identity)       return x;
+            if const (fn == ActivationFunction::tanh)           return activations::tanh (x);
+            if const (fn == ActivationFunction::fastTanh)       return activations::fastTanh (x);
+            if const (fn == ActivationFunction::hardTanh)       return activations::hardTanh (x);
+            if const (fn == ActivationFunction::leakyHardTanh)  return activations::leakyHardTanh (x, config.minValue, config.maxValue, config.minSlope, config.maxSlope);
+            if const (fn == ActivationFunction::relu)           return activations::relu (x);
+            if const (fn == ActivationFunction::leakyRelu)      return activations::leakyRelu (x, T (config.negativeSlope));
+            if const (fn == ActivationFunction::prelu)          return activations::leakyRelu (x, slopes);
+            if const (fn == ActivationFunction::sigmoid)        return activations::sigmoid (x);
+            if const (fn == ActivationFunction::fastSigmoid)    return activations::fastSigmoid (x);
+            if const (fn == ActivationFunction::silu)           return activations::silu (x);
+            if const (fn == ActivationFunction::hardSwish)      return activations::hardSwish (x);
+            if const (fn == ActivationFunction::softsign)       return activations::softsign (x);
+        }
+
+        T apply<T> (const T& x)
+        {
+            return apply (x, T());
+        }
+    }
+
+    //==============================================================================
+    /// A matrix-vector product, with the matrix stored as one column per input: returns the sum
+    /// of x[i] * columns[i], accumulated in 4 independent partial sums.
+    namespace matrix (int inChannels, int outChannels)
+    {
+        floatType<outChannels> product (const floatType<outChannels>[inChannels]& columns, floatType<inChannels> x)
+        {
+            floatType<outChannels>[4] a;
+
+            for (wrap<inChannels> i)
+            {
+                let p = x[i] * columns[i];
+
+                if (int (i) < 4)
+                    a.at (int (i) % 4) = p;
+                else
+                    a.at (int (i) % 4) += p;
+            }
+
+            if const (inChannels == 1)       return a[0];
+            else if const (inChannels == 2)  return a[0] + a[1];
+            else if const (inChannels == 3)  return (a[0] + a[1]) + a[2];
+            else                             return (a[0] + a[1]) + (a[2] + a[3]);
+        }
+    }
+
+    //==============================================================================
+    /// A dilated causal convolution, matching nam::Conv1D: tap k of the kernel is applied
+    /// to the input from (kernelSize - 1 - k) * dilation frames ago.
+    ///
+    /// NAM's weight order is [outChannels, inChannels / groups, kernelSize], followed by
+    /// the bias. Grouped convolutions are stored as full, block-diagonal matrices.
+    namespace conv1d (int inChannels, int outChannels, int kernelSize, int dilation, int groups, bool hasBias)
+    {
+        namespace m = matrix (inChannels, outChannels);
+
+        static_assert (inChannels % groups == 0 && outChannels % groups == 0, "Channels must be divisible by groups");
+
+        let inPerGroup  = inChannels / groups;
+        let outPerGroup = outChannels / groups;
+        let historySize = (kernelSize - 1) * dilation + 1;
+        let numWeights  = outChannels * inPerGroup * kernelSize + (hasBias ? outChannels : 0);
+
+        // The history size rounded up to a power of 2
+        let h0 = historySize - 1;
+        let h1 = h0 | (h0 >> 1);
+        let h2 = h1 | (h1 >> 2);
+        let h3 = h2 | (h2 >> 4);
+        let h4 = h3 | (h3 >> 8);
+        let bufferSize = (h4 | (h4 >> 16)) + 1;
+
+        struct State
+        {
+            floatType<outChannels>[inChannels][kernelSize] weights;
+            floatType<outChannels> bias;
+            floatType<inChannels>[bufferSize] history;
+            wrap<bufferSize> pos;
+        }
+
+        void load<Weights> (State& s, const Weights& w, int& p)
+        {
+            for (wrap<outChannels> o)
+            {
+                let firstInput = (o / outPerGroup) * inPerGroup;
+
+                for (int j = 0; j < inPerGroup; ++j)
+                    for (wrap<kernelSize> k)
+                        s.weights[k][wrap<inChannels> (firstInput + j)][o] = floatType (w.at (p++));
+            }
+
+            if const (hasBias)
+                for (wrap<outChannels> o)
+                    s.bias[o] = floatType (w.at (p++));
+        }
+
+        /// Fills the history with a constant input, which is the state NAM's prewarm leaves behind
+        void fillHistory (State& s, floatType<inChannels> x)
+        {
+            for (wrap<bufferSize> i)
+                s.history[i] = x;
+        }
+
+        floatType<outChannels> process (State& s, floatType<inChannels> x)
+        {
+            return process (s, x, floatType<outChannels>());
+        }
+
+        /// Returns conv (x) + offset
+        floatType<outChannels> process (State& s, floatType<inChannels> x, floatType<outChannels> offset)
+        {
+            s.history[s.pos] = x;
+            var past = s.bias + offset;
+
+            if const (kernelSize > 1)
+            {
+                floatType<outChannels>[kernelSize] partial;
+
+                for (int k = 0; k < kernelSize - 1; ++k)
+                {
+                    let kw = wrap<kernelSize> (k);
+                    let delayed = s.history[wrap<bufferSize> (s.pos + bufferSize - (kernelSize - 1 - k) * dilation)];
+                    var acc = delayed[0] * s.weights[kw][0];
+
+                    for (int i = 1; i < inChannels; ++i)
+                        acc += delayed.at (i) * s.weights[kw][wrap<inChannels> (i)];
+
+                    partial.at (k) = acc;
+                }
+
+                var sum = partial[0];
+
+                for (int k = 1; k < kernelSize - 1; ++k)
+                    sum += partial.at (k);
+
+                past = sum + past;
+            }
+
+            s.pos++;
+            return past + m::product (s.weights[kernelSize - 1], x);
+        }
+    }
+
+    /// A pointwise convolution, matching nam::Conv1x1. NAM's weight order is
+    /// [outChannels, inChannels / groups], followed by the bias.
+    namespace conv1x1 (int inChannels, int outChannels, int groups, bool hasBias)
+    {
+        namespace m = matrix (inChannels, outChannels);
+
+        static_assert (inChannels % groups == 0 && outChannels % groups == 0, "Channels must be divisible by groups");
+
+        let inPerGroup  = inChannels / groups;
+        let outPerGroup = outChannels / groups;
+        let numWeights  = outChannels * inPerGroup + (hasBias ? outChannels : 0);
+
+        struct State
+        {
+            floatType<outChannels>[inChannels] weights;
+            floatType<outChannels> bias;
+        }
+
+        void load<Weights> (State& s, const Weights& w, int& p)
+        {
+            for (wrap<outChannels> o)
+            {
+                let firstInput = (o / outPerGroup) * inPerGroup;
+
+                for (int j = 0; j < inPerGroup; ++j)
+                    s.weights[wrap<inChannels> (firstInput + j)][o] = floatType (w.at (p++));
+            }
+
+            if const (hasBias)
+                for (wrap<outChannels> o)
+                    s.bias[o] = floatType (w.at (p++));
+        }
+
+        floatType<outChannels> process (const State& s, floatType<inChannels> x)
+        {
+            if const (hasBias)
+                return m::product (s.weights, x) + s.bias;
+            else
+                return m::product (s.weights, x);
+        }
+
+        /// Returns conv (x) + offset
+        floatType<outChannels> process (const State& s, floatType<inChannels> x, floatType<outChannels> offset)
+        {
+            if const (hasBias)
+                return (offset + s.bias) + m::product (s.weights, x);
+            else
+                return offset + m::product (s.weights, x);
+        }
+    }
+
+    /// Feature-wise linear modulation, matching nam::FiLM: a 1x1 convolution of the
+    /// condition gives a scale (and optionally a shift) for each input channel.
+    namespace film (int conditionSize, int inputSize, bool shift, int groups)
+    {
+        namespace c = conv1x1 (conditionSize, shift ? 2 * inputSize : inputSize, groups, true);
+
+        let numWeights = c::numWeights;
+
+        using State = c::State;
+
+        void load<Weights> (State& s, const Weights& w, int& p)
+        {
+            c::load (s, w, p);
+        }
+
+        floatType<inputSize> process (const State& s, floatType<inputSize> x, floatType<conditionSize> condition)
+        {
+            let scaleShift = c::process (s, condition);
+
+            if const (shift)
+                return x * scaleShift[0:inputSize] + scaleShift[inputSize:2 * inputSize];
+            else
+                return x * scaleShift;
+        }
+    }
+
+    /// How a WaveNet layer combines the two halves of its convolution output
+    /// (nam::wavenet::GatingMode).
+    enum GatingMode
+    {
+        none,       // activation (z)
+        gated,      // activation (top) * secondaryActivation (bottom)
+        blended     // a = secondaryActivation (bottom); a * activation (top) + (1 - a) * top
+    }
+
+    struct FiLMConfig
+    {
+        bool active, shift;
+        int groups;
+    }
+
+    /// The options of a nam::wavenet::detail::Layer that don't set its size
+    struct WaveNetLayerConfig
+    {
+        GatingMode gatingMode;
+        ActivationConfig activation, secondaryActivation;
+        bool layer1x1, head1x1;
+        FiLMConfig convPreFiLM, convPostFiLM, inputMixinPreFiLM, inputMixinPostFiLM,
+                   activationPreFiLM, activationPostFiLM, layer1x1PostFiLM, head1x1PostFiLM;
+    }
+
+    //==============================================================================
+    /// The parts of layer::Linear. It has a convolution for each input channel, with a
+    /// response for each output that the channel feeds.
+    namespace linearFFT (int inChannels, int outChannels, int receptiveField)
+    {
+        let responsesPerInput = inChannels == 1 ? outChannels : 1;
+
+        struct Response
+        {
+            wrap<inChannels> channel;
+            floatType<responsesPerInput>[] data;
+        }
+
+        graph Convolver (floatType[inChannels] prewarmInput)
+        {
+            input stream floatType<inChannels> in;
+            output stream floatType<outChannels> out;
+            input event Response responses;
+
+            node convolution = std::convolution (floatType<responsesPerInput>)::ZeroLatencyProcessor (receptiveField)[inChannels];
+
+            event responses (Response r)
+            {
+                convolution[r.channel].impulseData <- r.data;
+            }
+
+            floatType[inChannels] toConvolutionInputs (floatType<inChannels> x)
+            {
+                floatType[inChannels] result;
+
+                for (wrap<inChannels> i)
+                    result[i] = x[i] - prewarmInput[i];
+
+                return result;
+            }
+
+            floatType<outChannels> fromConvolutionOutputs (floatType<responsesPerInput>[inChannels] y)
+            {
+                floatType<outChannels> result;
+
+                if const (inChannels == 1)
+                {
+                    for (wrap<outChannels> o)
+                        result[o] = y[0][o];
+                }
+                else if const (outChannels == 1)
+                {
+                    for (wrap<inChannels> i)
+                        result[0] += y[i][0];
+                }
+                else
+                {
+                    for (wrap<outChannels> o)
+                        result[o] = y[o][0];
+                }
+
+                return result;
+            }
+
+            connection
+            {
+                toConvolutionInputs (in) -> convolution.in;
+                fromConvolutionOutputs (convolution.out) -> out;
+            }
+        }
+
+        /// Sends each input's responses to the Convolver, and outputs the constant response to
+        /// the prewarm input.
+        processor Loader (bool hasBias, int numWeights, floatType[numWeights] weights, floatType[inChannels] prewarmInput)
+        {
+            output event Response responses;
+            output value floatType<outChannels> constantOutput;
+
+            let equalChannels = inChannels == outChannels;
+            let numPaths = max (inChannels, outChannels);
+            let numKernels = equalChannels ? 1 : numPaths;
+            let numBiases = equalChannels ? 1 : outChannels;
+
+            static_assert (equalChannels || inChannels == 1 || outChannels == 1,
+                           "Linear needs equal channel counts or a single input or output channel");
+            static_assert (numWeights == receptiveField * numKernels + (hasBias ? numBiases : 0),
+                           "Wrong number of weights for this Linear");
+
+            floatType<responsesPerInput>[receptiveField] data;
+
+            void main()
+            {
+                float64<outChannels> constant;
+
+                if const (hasBias)
+                    for (wrap<outChannels> o)
+                        constant[o] = weights.at (receptiveField * numKernels + (equalChannels ? 0 : o));
+
+                // Each input's responses are built in turn, and sent before the next overwrites them
+                for (wrap<inChannels> inputChannel)
+                {
+                    for (int path = 0; path < numPaths; ++path)
+                    {
+                        if (inChannels == 1 || path == inputChannel)
+                        {
+                            let kernel = equalChannels ? 0 : path;
+                            let outputChannel = wrap<outChannels> (outChannels == 1 ? 0 : path);
+                            let response = inChannels == 1 ? int (outputChannel) : 0;
+                            float64 kernelSum;
+
+                            for (wrap<receptiveField> t)
+                            {
+                                let w = weights.at (kernel * receptiveField + t);
+                                data[t].at (response) = w;
+                                kernelSum += w;
+                            }
+
+                            constant[outputChannel] += kernelSum * prewarmInput[inputChannel];
+                        }
+                    }
+
+                    responses <- Response (inputChannel, data);
+                }
+
+                constantOutput <- floatType<outChannels> (constant);
+
+                loop
+                    advance();
+            }
+        }
+    }
+
+    namespace layer
+    {
+        processor Activation (int size, ActivationConfig config, floatType[size] slopes = 0)
+        {
+            input stream floatType<size> in;
+            output stream floatType<size> out;
+
+            floatType<size> preluSlopes;
+
+            void init()
+            {
+                for (wrap<size> i)
+                    preluSlopes[i] = slopes[i];
+            }
+
+            void main()
+            {
+                loop
+                {
+                    out <- activation (config)::apply (in, preluSlopes);
+                    advance();
+                }
+            }
+        }
+
+        /// Multiplies by a constant, e.g. a WaveNet's head_scale
+        processor Scale (int size, floatType scale)
+        {
+            input stream floatType<size> in;
+            output stream floatType<size> out;
+
+            void main()
+            {
+                loop
+                {
+                    out <- in * scale;
+                    advance();
+                }
+            }
+        }
+
+        /// A fully-connected layer, as used for the head of NAM's LSTM model:
+        /// out = w * in + b, with w stored as [outputSize, inputSize].
+        processor Dense (int inputSize, int outputSize, floatType[outputSize, inputSize] w, floatType[outputSize] b)
+        {
+            input stream floatType<inputSize> in;
+            output stream floatType<outputSize> out;
+
+            floatType<inputSize>[outputSize] weights;
+            floatType<outputSize> biases;
+
+            void init()
+            {
+                for (wrap<outputSize> o)
+                {
+                    biases[o] = b[o];
+
+                    for (wrap<inputSize> i)
+                        weights[o][i] = w[o, i];
+                }
+            }
+
+            void main()
+            {
+                loop
+                {
+                    floatType<outputSize> result;
+
+                    for (wrap<outputSize> o)
+                        result[o] = sum (weights[o] * in);
+
+                    out <- result + biases;
+                    advance();
+                }
+            }
+        }
+
+        /// An impulse response (FIR filter), matching nam::Linear, convolved with
+        /// std::convolution::ZeroLatencyProcessor. The convolution runs on the input minus the
+        /// prewarm input, and the constant response to the prewarm input is added back to its output.
+        ///
+        /// The weights are the impulse response(s), first tap first, followed by the bias(es).
+        /// With equal channel counts, one response is applied to every channel and there's a
+        /// single bias. Otherwise one side must have a single channel, and there's a response
+        /// for each channel of the other side, and a bias for each output.
+        ///
+        /// NAM resamples the response when the host's rate differs from the model's; this
+        /// doesn't, so it must run at the model's sample rate.
+        graph Linear (int inChannels, int outChannels, int receptiveField, bool hasBias,
+                      int numWeights, floatType[numWeights] weights, floatType[inChannels] prewarmInput = 0)
+        {
+            input stream floatType<inChannels> in;
+            output stream floatType<outChannels> out;
+
+            namespace f = linearFFT (inChannels, outChannels, receptiveField);
+
+            node loader = f::Loader (hasBias, numWeights, weights, prewarmInput);
+            node convolver = f::Convolver (prewarmInput);
+
+            connection
+            {
+                loader.responses -> convolver.responses;
+                in -> convolver.in;
+                convolver.out -> out;
+                loader.constantOutput -> out;
+            }
+        }
+
+        /// nam::convnet::BatchNorm: the weights are the running mean, running variance,
+        /// weight and bias for each channel, then epsilon.
+        processor BatchNorm (int size, int numWeights, floatType[numWeights] weights)
+        {
+            input stream floatType<size> in;
+            output stream floatType<size> out;
+
+            static_assert (numWeights == 4 * size + 1, "Wrong number of weights for this BatchNorm");
+
+            floatType<size> scale, loc;
+
+            void init()
+            {
+                let epsilon = floatType (weights.at (4 * size));
+
+                for (wrap<size> i)
+                {
+                    let mean     = floatType (weights.at (i));
+                    let variance = floatType (weights.at (size + i));
+                    let weight   = floatType (weights.at (2 * size + i));
+                    let b        = floatType (weights.at (3 * size + i));
+
+                    scale[i] = weight / sqrt (epsilon + variance);
+                    loc[i] = b - scale[i] * mean;
+                }
+            }
+
+            void main()
+            {
+                loop
+                {
+                    out <- in * scale + loc;
+                    advance();
+                }
+            }
+        }
+
+        /// A dilated causal convolution (nam::Conv1D), with NAM's flat weight layout.
+        /// prewarmInput fills the history, to give the state NAM's prewarm leaves behind.
+        processor Conv1d (int inChannels, int outChannels, int kernelSize, int dilation, int groups, bool hasBias,
+                          int numWeights, floatType[numWeights] weights, floatType[inChannels] prewarmInput = 0)
+        {
+            input stream floatType<inChannels> in;
+            output stream floatType<outChannels> out;
+
+            namespace conv = conv1d (inChannels, outChannels, kernelSize, dilation, groups, hasBias);
+            static_assert (numWeights == conv::numWeights, "Wrong number of weights for this Conv1d");
+
+            conv::State state;
+
+            void init()
+            {
+                int p = 0;
+                conv::load (state, weights, p);
+
+                floatType<inChannels> x;
+
+                for (wrap<inChannels> i)
+                    x[i] = prewarmInput[i];
+
+                conv::fillHistory (state, x);
+            }
+
+            void main()
+            {
+                loop
+                {
+                    out <- conv::process (state, in);
+                    advance();
+                }
+            }
+        }
+
+        /// A pointwise convolution (nam::Conv1x1), with NAM's flat weight layout.
+        processor Conv1x1 (int inChannels, int outChannels, int groups, bool hasBias, int numWeights, floatType[numWeights] weights)
+        {
+            input stream floatType<inChannels> in;
+            output stream floatType<outChannels> out;
+
+            namespace conv = conv1x1 (inChannels, outChannels, groups, hasBias);
+            static_assert (numWeights == conv::numWeights, "Wrong number of weights for this Conv1x1");
+
+            conv::State state;
+
+            void init()
+            {
+                int p = 0;
+                conv::load (state, weights, p);
+            }
+
+            void main()
+            {
+                loop
+                {
+                    out <- conv::process (state, in);
+                    advance();
+                }
+            }
+        }
+
+        /// One layer of a WaveNet layer array, matching nam::wavenet::detail::Layer:
+        ///
+        ///   z = conv (in) + inputMixin (condition)
+        ///   a = activation (z), or the gated/blended combination of its two halves
+        ///   out = in + layer1x1 (a)       (or just in, without a layer1x1)
+        ///   head = head1x1 (a)            (or just a, without a head1x1)
+        ///
+        /// with optional FiLM modulation by the condition at each of the points NAM supports.
+        /// The weights are this layer's slice of the model's weights, in NAM's order.
+        /// activationSlopes and secondaryActivationSlopes are the per-channel slopes of PReLU
+        /// activations. prewarmConvInput is the constant input the dilated convolution sees
+        /// while NAM prewarms the model (after any conv_pre_film), which fills its history.
+        processor WaveNetLayer (int conditionSize, int channels, int bottleneck, int kernelSize, int dilation,
+                                int groupsInput, int groupsInputMixin, int layer1x1Groups,
+                                int head1x1OutChannels, int head1x1Groups,
+                                WaveNetLayerConfig config,
+                                int numWeights, floatType[numWeights] weights,
+                                floatType[bottleneck] activationSlopes = 0,
+                                floatType[bottleneck] secondaryActivationSlopes = 0,
+                                floatType[channels] prewarmConvInput = 0)
+        {
+            input stream floatType<channels> in;
+            input stream floatType<conditionSize> condition;
+            output stream floatType<channels> out;
+            output stream floatType<(config.head1x1 ? head1x1OutChannels : bottleneck)> head;
+
+            let isGated   = config.gatingMode == GatingMode::gated;
+            let isBlended = config.gatingMode == GatingMode::blended;
+            let zChannels = (isGated || isBlended) ? 2 * bottleneck : bottleneck;
+
+            namespace conv               = conv1d (channels, zChannels, kernelSize, dilation, groupsInput, true);
+            namespace inputMixin         = conv1x1 (conditionSize, zChannels, groupsInputMixin, false);
+            namespace layer1x1           = conv1x1 (bottleneck, channels, layer1x1Groups, true);
+            namespace head1x1            = conv1x1 (bottleneck, head1x1OutChannels, head1x1Groups, true);
+            namespace convPreFiLM        = film (conditionSize, channels,           config.convPreFiLM.shift,        config.convPreFiLM.groups);
+            namespace convPostFiLM       = film (conditionSize, zChannels,          config.convPostFiLM.shift,       config.convPostFiLM.groups);
+            namespace inputMixinPreFiLM  = film (conditionSize, conditionSize,      config.inputMixinPreFiLM.shift,  config.inputMixinPreFiLM.groups);
+            namespace inputMixinPostFiLM = film (conditionSize, zChannels,          config.inputMixinPostFiLM.shift, config.inputMixinPostFiLM.groups);
+            namespace activationPreFiLM  = film (conditionSize, zChannels,          config.activationPreFiLM.shift,  config.activationPreFiLM.groups);
+            namespace activationPostFiLM = film (conditionSize, bottleneck,         config.activationPostFiLM.shift, config.activationPostFiLM.groups);
+            namespace layer1x1PostFiLM   = film (conditionSize, channels,           config.layer1x1PostFiLM.shift,   config.layer1x1PostFiLM.groups);
+            namespace head1x1PostFiLM    = film (conditionSize, head1x1OutChannels, config.head1x1PostFiLM.shift,    config.head1x1PostFiLM.groups);
+
+            namespace primaryActivation   = activation (config.activation);
+            namespace secondaryActivation = activation (config.secondaryActivation);
+
+            static_assert (numWeights == conv::numWeights + inputMixin::numWeights
+                                          + (config.layer1x1                   ? layer1x1::numWeights           : 0)
+                                          + (config.head1x1                    ? head1x1::numWeights            : 0)
+                                          + (config.convPreFiLM.active         ? convPreFiLM::numWeights        : 0)
+                                          + (config.convPostFiLM.active        ? convPostFiLM::numWeights       : 0)
+                                          + (config.inputMixinPreFiLM.active   ? inputMixinPreFiLM::numWeights  : 0)
+                                          + (config.inputMixinPostFiLM.active  ? inputMixinPostFiLM::numWeights : 0)
+                                          + (config.activationPreFiLM.active   ? activationPreFiLM::numWeights  : 0)
+                                          + (config.activationPostFiLM.active  ? activationPostFiLM::numWeights : 0)
+                                          + (config.layer1x1PostFiLM.active    ? layer1x1PostFiLM::numWeights   : 0)
+                                          + (config.head1x1PostFiLM.active     ? head1x1PostFiLM::numWeights    : 0),
+                           "Wrong number of weights for this WaveNetLayer");
+
+            conv::State convState;
+            inputMixin::State inputMixinState;
+            layer1x1::State layer1x1State;
+            head1x1::State head1x1State;
+            convPreFiLM::State convPreFiLMState;
+            convPostFiLM::State convPostFiLMState;
+            inputMixinPreFiLM::State inputMixinPreFiLMState;
+            inputMixinPostFiLM::State inputMixinPostFiLMState;
+            activationPreFiLM::State activationPreFiLMState;
+            activationPostFiLM::State activationPostFiLMState;
+            layer1x1PostFiLM::State layer1x1PostFiLMState;
+            head1x1PostFiLM::State head1x1PostFiLMState;
+
+            floatType<bottleneck> primarySlopes, secondarySlopes;
+
+            void init()
+            {
+                // Same order as nam::wavenet::detail::Layer::set_weights_()
+                int p = 0;
+                conv::load (convState, weights, p);
+                inputMixin::load (inputMixinState, weights, p);
+
+                if const (config.layer1x1)                   layer1x1::load (layer1x1State, weights, p);
+                if const (config.head1x1)                    head1x1::load (head1x1State, weights, p);
+                if const (config.convPreFiLM.active)         convPreFiLM::load (convPreFiLMState, weights, p);
+                if const (config.convPostFiLM.active)        convPostFiLM::load (convPostFiLMState, weights, p);
+                if const (config.inputMixinPreFiLM.active)   inputMixinPreFiLM::load (inputMixinPreFiLMState, weights, p);
+                if const (config.inputMixinPostFiLM.active)  inputMixinPostFiLM::load (inputMixinPostFiLMState, weights, p);
+                if const (config.activationPreFiLM.active)   activationPreFiLM::load (activationPreFiLMState, weights, p);
+                if const (config.activationPostFiLM.active)  activationPostFiLM::load (activationPostFiLMState, weights, p);
+                if const (config.layer1x1PostFiLM.active)    layer1x1PostFiLM::load (layer1x1PostFiLMState, weights, p);
+                if const (config.head1x1PostFiLM.active)     head1x1PostFiLM::load (head1x1PostFiLMState, weights, p);
+
+                for (wrap<bottleneck> i)
+                {
+                    primarySlopes[i] = activationSlopes[i];
+                    secondarySlopes[i] = secondaryActivationSlopes[i];
+                }
+
+                floatType<channels> x;
+
+                for (wrap<channels> i)
+                    x[i] = prewarmConvInput[i];
+
+                conv::fillHistory (convState, x);
+            }
+
+            floatType<channels> getConvInput (floatType<channels> x, floatType<conditionSize> c)
+            {
+                if const (config.convPreFiLM.active)
+                    return convPreFiLM::process (convPreFiLMState, x, c);
+                else
+                    return x;
+            }
+
+            floatType<zChannels> getZ (floatType<channels> x, floatType<conditionSize> c)
+            {
+                var mixinIn = c;
+
+                if const (config.inputMixinPreFiLM.active)
+                    mixinIn = inputMixinPreFiLM::process (inputMixinPreFiLMState, c, c);
+
+                var mixinOut = inputMixin::process (inputMixinState, mixinIn);
+
+                if const (config.inputMixinPostFiLM.active)
+                    mixinOut = inputMixinPostFiLM::process (inputMixinPostFiLMState, mixinOut, c);
+
+                floatType<zChannels> z;
+
+                if const (config.convPostFiLM.active)
+                {
+                    let convOut = convPostFiLM::process (convPostFiLMState, conv::process (convState, getConvInput (x, c)), c);
+                    z = convOut + mixinOut;
+                }
+                else
+                {
+                    z = conv::process (convState, getConvInput (x, c), mixinOut);
+                }
+
+                if const (config.activationPreFiLM.active)
+                    z = activationPreFiLM::process (activationPreFiLMState, z, c);
+
+                return z;
+            }
+
+            floatType<bottleneck> activate (floatType<zChannels> z, floatType<conditionSize> c)
+            {
+                floatType<bottleneck> a;
+
+                if const (! (isGated || isBlended))
+                {
+                    a = primaryActivation::apply (z, primarySlopes);
+                }
+                else
+                {
+                    let top = z[0:bottleneck];
+                    let gate = secondaryActivation::apply (z[bottleneck:zChannels], secondarySlopes);
+
+                    if const (isGated)
+                        a = primaryActivation::apply (top, primarySlopes) * gate;
+                    else
+                        a = gate * primaryActivation::apply (top, primarySlopes) + (1.0f - gate) * top;
+                }
+
+                if const (config.activationPostFiLM.active)
+                    a = activationPostFiLM::process (activationPostFiLMState, a, c);
+
+                return a;
+            }
+
+            void main()
+            {
+                loop
+                {
+                    let x = in;
+                    let c = condition;
+                    let a = activate (getZ (x, c), c);
+
+                    if const (config.layer1x1)
+                    {
+                        if const (config.layer1x1PostFiLM.active)
+                        {
+                            let residual = layer1x1PostFiLM::process (layer1x1PostFiLMState, layer1x1::process (layer1x1State, a), c);
+                            out <- x + residual;
+                        }
+                        else
+                        {
+                            out <- layer1x1::process (layer1x1State, a, x);
+                        }
+                    }
+                    else
+                    {
+                        out <- x;
+                    }
+
+                    if const (config.head1x1)
+                    {
+                        var h = head1x1::process (head1x1State, a);
+
+                        if const (config.head1x1PostFiLM.active)
+                            h = head1x1PostFiLM::process (head1x1PostFiLMState, h, c);
+
+                        head <- h;
+                    }
+                    else
+                    {
+                        head <- a;
+                    }
+
+                    advance();
+                }
+            }
+        }
+
+        /// A single LSTM cell, matching nam::lstm::LSTMCell.
+        ///
+        /// The weights use NAM's layout: w is [4 * hiddenSize, inputSize + hiddenSize], applied
+        /// to the concatenated (input, hidden state) vector, with the gates in PyTorch's order
+        /// (input, forget, cell, output), and b is the combined bias. NAM models also store the
+        /// initial hidden and cell states, h0 and c0.
+        ///
+        /// gateActivation and cellActivation are sigmoid and tanh, or fastSigmoid and fastTanh
+        /// to match NAM with enable_fast_tanh().
+        ///
+        /// NAM prewarms a model by running a constant input (silence, unless the model follows
+        /// another in a Sequential model) through it, which for an LSTM means 0.5 seconds at the
+        /// model's sample rate. A non-zero prewarmFrames does this to the cell in init(), with
+        /// prewarmInput as the input, which is exact for the model's first cell.
+        processor Lstm (int inputSize,
+                        int hiddenSize,
+                        floatType[4 * hiddenSize, inputSize + hiddenSize] w,
+                        floatType[4 * hiddenSize] b,
+                        floatType[hiddenSize] h0,
+                        floatType[hiddenSize] c0,
+                        ActivationFunction gateActivation = ActivationFunction::sigmoid,
+                        ActivationFunction cellActivation = ActivationFunction::tanh,
+                        int prewarmFrames = 0,
+                        floatType[inputSize] prewarmInput = 0)
+        {
+            input stream floatType<inputSize> in;
+            output stream floatType<hiddenSize> out;
+
+            namespace gateFn = activation (ActivationConfig (gateActivation, 0.01f, -1.0f, 1.0f, 0.01f, 0.01f));
+            namespace cellFn = activation (ActivationConfig (cellActivation, 0.01f, -1.0f, 1.0f, 0.01f, 0.01f));
+
+            struct Gate
+            {
+                floatType<inputSize>[hiddenSize] wx;
+                floatType<hiddenSize>[hiddenSize] wh;
+                floatType<hiddenSize> b;
+            }
+
+            Gate inputGate, forgetGate, cellGate, outputGate;
+
+            floatType<hiddenSize> h, c;
+
+            void loadGate (Gate& gate, int gateIndex)
+            {
+                let rowOffset = gateIndex * hiddenSize;
+
+                for (wrap<hiddenSize> o)
+                {
+                    let row = rowOffset + o;
+
+                    for (wrap<inputSize> i)
+                        gate.wx[o][i] = w.at (row).at (i);
+
+                    for (wrap<hiddenSize> j)
+                        gate.wh[o][j] = w.at (row).at (inputSize + j);
+
+                    gate.b[o] = b.at (row);
+                }
+            }
+
+            floatType<hiddenSize> applyGate (const Gate& gate, floatType<inputSize> x)
+            {
+                floatType<hiddenSize> result;
+
+                for (wrap<hiddenSize> o)
+                    result[o] = sum (gate.wx[o] * x) + sum (gate.wh[o] * h);
+
+                return result + gate.b;
+            }
+
+            void step (floatType<inputSize> x)
+            {
+                let i = gateFn::apply (applyGate (inputGate, x));
+                let f = gateFn::apply (applyGate (forgetGate, x));
+                let g = cellFn::apply (applyGate (cellGate, x));
+                let o = gateFn::apply (applyGate (outputGate, x));
+
+                c = f * c + i * g;
+                h = o * cellFn::apply (c);
+            }
+
+            void init()
+            {
+                loadGate (inputGate, 0);
+                loadGate (forgetGate, 1);
+                loadGate (cellGate, 2);
+                loadGate (outputGate, 3);
+
+                for (wrap<hiddenSize> o)
+                {
+                    h[o] = h0[o];
+                    c[o] = c0[o];
+                }
+
+                floatType<inputSize> x;
+
+                for (wrap<inputSize> i)
+                    x[i] = prewarmInput[i];
+
+                for (int n = 0; n < prewarmFrames; ++n)
+                    step (x);
+            }
+
+            void main()
+            {
+                loop
+                {
+                    step (in);
+                    out <- h;
+                    advance();
+                }
+            }
+        }
+    }
+}
