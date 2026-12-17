@@ -999,20 +999,42 @@ private:
 
     void addConnections (choc::html::HTMLElement& parent, const AST::Graph& g)
     {
-        auto list = g.connections.iterateAs<AST::Connection>();
-
-        if (list.size() == 0)
+        if (g.connections.empty())
             return;
 
         auto& section = parent.addDiv ("connections");
         addTitle (section, "Connections");
+        addConnectionItems (section, g.connections);
+    }
 
-        for (auto& c : list)
+    void addConnectionItems (choc::html::HTMLElement& parent, const AST::ListProperty& connections)
+    {
+        for (auto& c : connections)
         {
-            auto& item = section.addDiv ("connection");
+            auto& o = c->getObjectRef();
 
-            // TODO
-            addObject (item, c);
+            if (auto list = AST::castTo<AST::ConnectionList> (o))
+            {
+                addConnectionItems (parent, list->connections);
+            }
+            else if (auto ci = AST::castTo<AST::ConnectionIf> (o))
+            {
+                auto& item = parent.addDiv ("connection");
+                item.addSpan ("code_keyword").addContent ("if ");
+                addObject (item, getPrinter().formatExpression (ci->condition.getObjectRef()).addParensAlways());
+                addConnectionItems (item.addDiv ("connection_block"), AST::castToRef<AST::ConnectionList> (ci->trueConnections).connections);
+
+                if (auto falseConnections = AST::castTo<AST::ConnectionList> (ci->falseConnections))
+                {
+                    auto& elseItem = parent.addDiv ("connection");
+                    elseItem.addSpan ("code_keyword").addContent ("else");
+                    addConnectionItems (elseItem.addDiv ("connection_block"), falseConnections->connections);
+                }
+            }
+            else
+            {
+                addObject (parent.addDiv ("connection"), o);
+            }
         }
     }
 
