@@ -859,6 +859,9 @@ private:
         if (auto divider = node.clockDividerRatio.getObject())
             out << " / " << formatExpression (*divider).getWithParensIfNeeded();
 
+        if (auto frequency = node.fixedFrequency.getObject())
+            out << " @ " << formatExpression (*frequency).getWithParensIfNeeded();
+
         out << ";" << newLine;
     }
 

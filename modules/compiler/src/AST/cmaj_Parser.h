@@ -921,6 +921,8 @@ private:
             node.clockMultiplierRatio.setChildObject (parseExpression());
         else if (skipIf (LexerToken::operator_divide))
             node.clockDividerRatio.setChildObject (parseExpression());
+        else if (skipIf (LexerToken::operator_at))
+            node.fixedFrequency.setChildObject (parseExpression());
     }
 
     AST::Object& parseSpecialisationValueOrType()

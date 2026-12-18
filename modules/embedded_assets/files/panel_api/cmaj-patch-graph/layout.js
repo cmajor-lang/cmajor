@@ -309,6 +309,9 @@ class PatchGraphLayout
         if (node.clockDivider !== undefined)
             badges.push ({ kind: "clock", text: `rate ÷${node.clockDivider}` });
 
+        if (node.fixedFrequency !== undefined)
+            badges.push ({ kind: "clock", text: `@ ${node.fixedFrequency / 1000} kHz` });
+
         return badges;
     }
 

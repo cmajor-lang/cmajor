@@ -19,6 +19,11 @@ Options:
 - `--noPrewarm`: don't start from NAM's prewarmed state (NAM's `Reset()` prewarms by default).
 - `--slimmableSize <0..1>`: which submodel of a `SlimmableContainer` to convert (default: the full model).
 - `--useFloat64`: generate a float64 model.
+- `--noResampling`: run the model at the host's rate. By default, the model runs at the rate it was
+  trained at (the `.nam` file's `sample_rate`, usually 48 kHz), and its input and output are
+  resampled to and from the host's rate with a sinc filter. This adds about 33 frames of latency at
+  44.1 kHz. At the model's own rate there is no resampling and no extra latency. Models that don't
+  give a rate always run at the host's rate.
 
 ## Supported
 
@@ -37,8 +42,6 @@ available through `nam::ActivationConfig`.
 
 ## Limitations
 
-- The patch runs at whatever rate the host uses, but the model only sounds right at its training rate
-  (`sample_rate`, usually 48 kHz). NAM's plugin resamples, and `nam::Linear` resamples its IR.
 - No input/output level or loudness normalisation yet.
 - Slimmable WaveNets can't be slimmed. `SlimmableContainer` picks its submodel at conversion time.
 

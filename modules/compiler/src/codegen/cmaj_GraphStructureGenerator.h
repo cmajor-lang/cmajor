@@ -46,7 +46,7 @@ namespace cmaj
     ///
     ///   node:       { id, path, name, processor, processorFullName, isGraph, source?,
     ///                 nodeSource?, isImplicit?, arraySize?, clockMultiplier?,
-    ///                 clockDivider?, inputs: [endpoint], outputs: [endpoint],
+    ///                 clockDivider?, fixedFrequency?, inputs: [endpoint], outputs: [endpoint],
     ///                 nodes?: [node], connections?: [connection] }
     ///   endpoint:   { path, name, endpointType ("stream" | "value" | "event"),
     ///                 dataTypes: [dataType], arraySize?, annotation?, source? }
@@ -164,6 +164,9 @@ namespace cmaj
 
             if (auto divider = AST::getAsFoldedConstant (graphNode.clockDividerRatio))
                 addNumber (node, "clockDivider", *divider);
+
+            if (auto frequency = AST::getAsFoldedConstant (graphNode.fixedFrequency))
+                addNumber (node, "fixedFrequency", *frequency);
         }
 
         /// Adds a constant as an integer if it is one, or as a float otherwise

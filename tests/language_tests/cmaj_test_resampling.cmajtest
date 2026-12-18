@@ -1,0 +1,746 @@
+//
+//     ,ad888ba,                              88
+//    d8"'    "8b
+//   d8            88,dba,,adba,   ,aPP8A.A8  88     (C)2024 Cmajor Software Ltd
+//   Y8,           88    88    88  88     88  88
+//    Y8a.   .a8P  88    88    88  88,   ,88  88     https://cmajor.dev
+//     '"Y888Y"'   88    88    88  '"8bbP"Y8  88
+//                                           ,88
+//                                        888P"
+//
+//  This code may be used under either a GPLv3 or commercial
+//  license: see LICENSE.md for more details.
+
+
+## testProcessor (true, { frequency: 48000 })
+// A node with a fixed frequency reports it, and nodes inside it are clocked relative to it
+
+graph test [[ main ]]
+{
+    output stream int out;
+
+    node fixedRate = FixedRateGraph @ 48000;
+    node p1 = ExpectValue (48000);
+    node p2 = ExpectValue (96000);
+    node p3 = ExpectValue (24000);
+    node p4 = ExpectValue (1.0 / 48000);
+    node results = AllPass;
+
+    connection
+    {
+        [latch] fixedRate.frequency    -> p1.in;
+        [latch] fixedRate.frequency2x  -> p2.in;
+        [latch] fixedRate.frequencyDiv -> p3.in;
+        [latch] fixedRate.period       -> p4.in;
+        p1.out -> results.in1;
+        p2.out -> results.in2;
+        p3.out -> results.in3;
+        p4.out -> results.in4;
+        results.out -> out;
+    }
+}
+
+graph FixedRateGraph
+{
+    output stream float64 frequency, frequency2x, frequencyDiv, period;
+
+    node f1 = Frequency;
+    node f2 = Frequency * 2;
+    node f3 = Frequency / 2;
+
+    connection
+    {
+        f1.frequency -> frequency;
+        f1.period    -> period;
+        [latch] f2.frequency -> frequency2x;
+        [latch] f3.frequency -> frequencyDiv;
+    }
+}
+
+processor Frequency
+{
+    output stream float64 frequency, period;
+
+    void main()
+    {
+        static_assert (processor.frequency * processor.period == 1.0);
+        loop { frequency <- processor.frequency; period <- processor.period; advance(); }
+    }
+}
+
+processor ExpectValue (float64 expected)
+{
+    input stream float64 in;
+    output stream int out;
+
+    void main()
+    {
+        loop (10) { out <- 1; advance(); }
+        out <- (in == expected) ? 1 : 0;
+        loop { advance(); out <- -1; }
+    }
+}
+
+processor AllPass
+{
+    input stream int in1, in2, in3, in4;
+    output stream int out;
+
+    void main()
+    {
+        loop
+        {
+            if (in1 == -1)
+                out <- -1;
+            else
+                out <- (in1 == 1 && in2 == 1 && in3 == 1 && in4 == 1) ? 1 : 0;
+
+            advance();
+        }
+    }
+}
+
+## testProcessor (true, { frequency: 48000 })
+// A fixed frequency is absolute, so it ignores the clock rate of the graph containing it
+
+graph test [[ main ]]
+{
+    output stream int out;
+
+    node oversampled = Outer * 2;
+    connection oversampled.out -> out;
+}
+
+graph Outer
+{
+    output stream int out;
+
+    node fixedRate = Frequency @ 96000;
+    node halved = Inner @ 48000 * 2;
+    node check1 = ExpectValue (96000);
+    node check2 = ExpectValue (48000);
+    node results = AllPass;
+
+    connection
+    {
+        fixedRate.frequency -> check1.in;
+        halved.frequency -> check2.in;
+        check1.out -> results.in1;
+        check2.out -> results.in2;
+        results.out -> out;
+    }
+}
+
+graph Inner
+{
+    output stream float64 frequency;
+    node f = Frequency / 2;
+    connection f.frequency -> frequency;
+}
+
+processor Frequency
+{
+    output stream float64 frequency;
+    void main() { loop { frequency <- processor.frequency; advance(); } }
+}
+
+processor ExpectValue (float64 expected)
+{
+    input stream float64 in;
+    output stream int out;
+
+    void main()
+    {
+        loop (10) { out <- 1; advance(); }
+        out <- (in == expected) ? 1 : 0;
+        loop { advance(); out <- -1; }
+    }
+}
+
+processor AllPass
+{
+    input stream int in1, in2;
+    output stream int out;
+
+    void main()
+    {
+        loop
+        {
+            if (in1 == -1)
+                out <- -1;
+            else
+                out <- (in1 == 1 && in2 == 1) ? 1 : 0;
+
+            advance();
+        }
+    }
+}
+
+## testProcessor()
+// A fixed-rate node's main() is called the right number of times for a range of ratios
+
+graph test [[ main ]]
+{
+    output stream int out;
+
+    node c1 = Counter @ 48000;
+    node c2 = Counter @ 22050;
+    node c3 = Counter @ 96000;
+    node c4 = Counter @ 7000;
+
+    node check1 = ExpectCount (48000);
+    node check2 = ExpectCount (22050);
+    node check3 = ExpectCount (96000);
+    node check4 = ExpectCount (7000);
+
+    node results = AllPass;
+
+    connection
+    {
+        c1 -> check1 -> results.in1;
+        c2 -> check2 -> results.in2;
+        c3 -> check3 -> results.in3;
+        c4 -> check4 -> results.in4;
+        results.out -> out;
+    }
+}
+
+processor Counter
+{
+    output stream int out;
+    void main() { int n = 0; loop { out <- n; ++n; advance(); } }
+}
+
+// The integer stream is latched, so delayed by one inner frame
+processor ExpectCount (int64 innerRate)
+{
+    input stream int in;
+    output stream int out;
+
+    void main()
+    {
+        let outerRate = int64 (processor.frequency);
+
+        for (int64 frame = 0; frame < 90; ++frame)
+        {
+            let expected = max (0_L, (frame * innerRate) / outerRate - 1);
+            out <- (int64 (in) == expected) ? 1 : 0;
+            advance();
+        }
+
+        loop { out <- -1; advance(); }
+    }
+}
+
+processor AllPass
+{
+    input stream int in1, in2, in3, in4;
+    output stream int out;
+
+    void main()
+    {
+        loop
+        {
+            if (in1 == -1)
+                out <- -1;
+            else
+                out <- (in1 == 1 && in2 == 1 && in3 == 1 && in4 == 1) ? 1 : 0;
+
+            advance();
+        }
+    }
+}
+
+## testProcessor()
+// A fixed-rate node inside an oversampled graph is resampled from the oversampled rate
+
+graph test [[ main ]]
+{
+    output stream int out;
+    node oversampled = Outer * 2;
+    connection [latch] oversampled.out -> out;
+}
+
+graph Outer
+{
+    output stream int out;
+    node counter = Counter @ 48000;
+    connection counter -> ExpectCount (48000) -> out;
+}
+
+processor Counter
+{
+    output stream int out;
+    void main() { int n = 0; loop { out <- n; ++n; advance(); } }
+}
+
+processor ExpectCount (int64 innerRate)
+{
+    input stream int in;
+    output stream int out;
+
+    void main()
+    {
+        let outerRate = int64 (processor.frequency);
+
+        for (int64 frame = 0; frame < 150; ++frame)
+        {
+            let expected = max (0_L, (frame * innerRate) / outerRate - 1);
+            out <- (int64 (in) == expected) ? 1 : 0;
+            advance();
+        }
+
+        loop { out <- -1; advance(); }
+    }
+}
+
+## testProcessor()
+// Linear interpolation delays a ramp by exactly one inner frame (outerRate / innerRate outer frames)
+
+graph test [[ main ]]
+{
+    output stream int out;
+
+    node identity1 = Identity (float32) @ 48000;
+    node identity2 = Identity (float64) @ 32000;
+    node identity3 = Identity (float32<2>) @ 88200;
+    node check1 = ExpectRamp (float32, 48000);
+    node check2 = ExpectRamp (float64, 32000);
+    node check3 = ExpectRamp (float32<2>, 88200);
+    node results = AllPass;
+
+    connection
+    {
+        [linear] Ramp (float32) -> identity1;
+        [linear] Ramp (float64) -> identity2;
+        [linear] Ramp (float32<2>) -> identity3;
+        [linear] identity1 -> check1 -> results.in1;
+        [linear] identity2 -> check2 -> results.in2;
+        [linear] identity3 -> check3 -> results.in3;
+        results.out -> out;
+    }
+}
+
+processor Ramp (using T)
+{
+    output stream T out;
+    void main() { float64 n = 0; loop { out <- T (n); n += 1.0; advance(); } }
+}
+
+processor Identity (using T)
+{
+    input stream T in;
+    output stream T out;
+    void main() { loop { out <- in; advance(); } }
+}
+
+processor ExpectRamp (using T, float64 innerRate)
+{
+    input stream T in;
+    output stream int out;
+
+    void main()
+    {
+        let delay = processor.frequency / innerRate;
+
+        for (int frame = 0; frame < 90; ++frame)
+        {
+            let expected = max (0.0, frame - delay);
+            float64 value;
+
+            if const (T.isVector)
+                value = float64 (in[0]);
+            else
+                value = float64 (in);
+
+            let error = abs (value - expected);
+            out <- (frame == 0 || error < 0.0005) ? 1 : 0;
+            advance();
+        }
+
+        loop { out <- -1; advance(); }
+    }
+}
+
+processor AllPass
+{
+    input stream int in1, in2, in3;
+    output stream int out;
+
+    void main()
+    {
+        loop
+        {
+            if (in1 == -1)
+                out <- -1;
+            else
+                out <- (in1 == 1 && in2 == 1 && in3 == 1) ? 1 : 0;
+
+            advance();
+        }
+    }
+}
+
+## testProcessor()
+// Latched streams pass constants through exactly, and events and values reach the node
+
+graph test [[ main ]]
+{
+    output stream int out;
+
+    node fixedRate = Inner @ 48000;
+
+    connection
+    {
+        [latch] Constant -> fixedRate.in;
+        Source.valueOut -> fixedRate.valueIn;
+        Source.eventOut -> fixedRate.eventIn;
+        [latch] fixedRate.out -> Check -> out;
+    }
+}
+
+processor Constant
+{
+    output stream float out;
+    void main() { loop { out <- 0.25f; advance(); } }
+}
+
+processor Source
+{
+    output value float valueOut;
+    output event float eventOut;
+
+    void main()
+    {
+        valueOut <- 2.0f;
+        eventOut <- 3.0f;
+        loop advance();
+    }
+}
+
+processor Inner
+{
+    input stream float in;
+    input value float valueIn;
+    input event float eventIn;
+    output stream float out;
+
+    float lastEvent;
+    event eventIn (float f) { lastEvent = f; }
+
+    void main() { loop { out <- in + valueIn + lastEvent; advance(); } }
+}
+
+processor Check
+{
+    input stream float in;
+    output stream int out;
+
+    void main()
+    {
+        loop (3) { out <- 1; advance(); }
+        loop (50) { out <- (in == 5.25f) ? 1 : 0; advance(); }
+        loop { out <- -1; advance(); }
+    }
+}
+
+## testProcessor()
+// A fixed-rate node's latency is its own latency plus one inner frame, in the parent's frames
+
+graph test [[ main ]]
+{
+    output stream int out;
+    connection Wrapper.latency -> Checker -> out;
+}
+
+graph Wrapper
+{
+    input stream float in;
+    output stream float out;
+    output stream int latency;
+
+    node p = P @ 48000;
+
+    connection in -> p.in;
+    connection p.out -> out;
+    connection processor.latency -> latency;
+}
+
+processor P
+{
+    input stream float in;
+    output stream float out;
+    processor.latency = 32;
+    void main() { loop advance(); }
+}
+
+processor Checker
+{
+    input stream int in;
+    output stream int out;
+
+    // The default sinc kernels reach 16 frames at 48000 on each side, then add (32 + 1) frames
+    // at 48000: 32 + (32 + 1) * 44100 / 48000 = 62.3
+    void main() { out <- in == 62 ? 1 : 0; advance(); out <- -1; advance(); }
+}
+
+## testProcessor (true, { frequency: 48000 })
+// A node at the same frequency as its parent passes its streams through unchanged
+
+graph test [[ main ]]
+{
+    output stream int out;
+    node identity = Identity @ 48000;
+    connection Ramp -> identity -> CheckRamp -> out;
+}
+
+processor Ramp
+{
+    output stream float out;
+    void main() { float n = 0; loop { out <- n; n += 1.0f; advance(); } }
+}
+
+processor Identity
+{
+    input stream float in;
+    output stream float out;
+    void main() { loop { out <- in; advance(); } }
+}
+
+processor CheckRamp
+{
+    input stream float in;
+    output stream int out;
+
+    void main()
+    {
+        for (int frame = 0; frame < 90; ++frame)
+        {
+            out <- (in == float (frame)) ? 1 : 0;
+            advance();
+        }
+
+        loop { out <- -1; advance(); }
+    }
+}
+
+## testProcessor (true, { frequency: 48000 })
+// A node at the same frequency as its parent adds no latency
+
+graph test [[ main ]]
+{
+    output stream int out;
+    connection Wrapper.latency -> CheckLatency -> out;
+}
+
+graph Wrapper
+{
+    input stream float in;
+    output stream float out;
+    output stream int latency;
+
+    node p = P @ 48000;
+
+    connection in -> p.in;
+    connection p.out -> out;
+    connection processor.latency -> latency;
+}
+
+processor P
+{
+    input stream float in;
+    output stream float out;
+    processor.latency = 32;
+    void main() { loop advance(); }
+}
+
+processor CheckLatency
+{
+    input stream int in;
+    output stream int out;
+    void main() { out <- in == 32 ? 1 : 0; advance(); out <- -1; advance(); }
+}
+
+## testProcessor()
+// The latency of a node using linear interpolation is one of its frames plus its own latency
+
+graph test [[ main ]]
+{
+    output stream int out;
+    connection Wrapper.latency -> Checker -> out;
+}
+
+graph Wrapper
+{
+    input stream float in;
+    output stream float out;
+    output stream int latency;
+
+    node p = P @ 48000;
+
+    connection [linear] in -> p.in;
+    connection [linear] p.out -> out;
+    connection processor.latency -> latency;
+}
+
+processor P
+{
+    input stream float in;
+    output stream float out;
+    processor.latency = 32;
+    void main() { loop advance(); }
+}
+
+processor Checker
+{
+    input stream int in;
+    output stream int out;
+
+    // (32 + 1) * 44100 / 48000 = 30.3
+    void main() { out <- in == 30 ? 1 : 0; advance(); out <- -1; advance(); }
+}
+
+## testProcessor()
+// Sinc interpolation passes a sine through accurately, delayed by the kernels' reach plus one inner frame
+
+graph test [[ main ]]
+{
+    output stream int out;
+
+    node up = Identity (float32) @ 48000;
+    node down = Identity (float64) @ 32000;
+    node vector = Identity (float32<2>) @ 48000;
+    node check1 = ExpectSine (float32, 48000, 16);
+    node check2 = ExpectSine (float64, 32000, 16);
+    node check3 = ExpectSine (float32<2>, 48000, 16);
+    node results = AllPass;
+
+    connection
+    {
+        Sine (float32) -> up -> check1 -> results.in1;
+        Sine (float64) -> down -> check2 -> results.in2;
+        Sine (float32<2>) -> vector -> check3 -> results.in3;
+        results.out -> out;
+    }
+}
+
+processor Sine (using T)
+{
+    output stream T out;
+
+    void main()
+    {
+        float64 phase;
+        loop { out <- T (sin (phase)); phase += 2.0 * pi * 1000.0 / processor.frequency; advance(); }
+    }
+}
+
+processor Identity (using T)
+{
+    input stream T in;
+    output stream T out;
+    void main() { loop { out <- in; advance(); } }
+}
+
+processor ExpectSine (using T, float64 innerRate, int halfWidth)
+{
+    input stream T in;
+    output stream int out;
+
+    void main()
+    {
+        let outerRate = processor.frequency;
+        let delay = (2.0 * halfWidth * max (innerRate, outerRate) + outerRate) / innerRate;
+
+        for (int frame = 0; frame < 95; ++frame)
+        {
+            float64 value;
+
+            if const (T.isVector)
+                value = float64 (in[0]);
+            else
+                value = float64 (in);
+
+            let expected = sin (2.0 * pi * 1000.0 * (frame - delay) / outerRate);
+            out <- (frame < 70 || abs (value - expected) < 0.001) ? 1 : 0;
+            advance();
+        }
+
+        loop { out <- -1; advance(); }
+    }
+}
+
+processor AllPass
+{
+    input stream int in1, in2, in3;
+    output stream int out;
+
+    void main()
+    {
+        loop
+        {
+            if (in1 == -1)
+                out <- -1;
+            else
+                out <- (in1 == 1 && in2 == 1 && in3 == 1) ? 1 : 0;
+
+            advance();
+        }
+    }
+}
+
+## expectError ("5:26: error: A node's sample rate must be greater than zero and no more than 10MHz")
+
+graph test [[ main ]]
+{
+    output stream int out;
+    node p = Processor @ 0;
+}
+
+processor Processor
+{
+    output stream float64 out;
+    void main() { advance(); }
+}
+
+## expectError ("5:26: error: A node's sample rate must be greater than zero and no more than 10MHz")
+
+graph test [[ main ]]
+{
+    output stream int out;
+    node p = Processor @ -44100.0;
+}
+
+processor Processor
+{
+    output stream float64 out;
+    void main() { advance(); }
+}
+
+## expectError ("5:26: error: A node's sample rate must be a constant integer or float")
+
+graph test [[ main ]]
+{
+    output stream int out;
+    node p = Processor @ "x";
+}
+
+processor Processor
+{
+    output stream float64 out;
+    void main() { advance(); }
+}
+
+## expectError ("5:28: error: Found \"@\" when expecting \";\"")
+
+graph test [[ main ]]
+{
+    output stream int out;
+    node p = Processor * 2 @ 48000;
+}
+
+processor Processor
+{
+    output stream float64 out;
+    void main() { advance(); }
+}

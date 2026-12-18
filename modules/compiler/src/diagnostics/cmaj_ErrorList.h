@@ -312,6 +312,8 @@ DECL_COMPILE_ERROR (latencyAlreadyDeclared,                 "The processor.laten
 DECL_COMPILE_ERROR (ratioMustBeInteger,                     "Clock ratio must be an integer constant")
 DECL_COMPILE_ERROR (ratioOutOfRange,                        "Clock ratio out of range")
 DECL_COMPILE_ERROR (ratioMustBePowerOf2,                    "Clock ratio must be a power of 2")
+DECL_COMPILE_ERROR (nodeFrequencyMustBeConstant,            "A node's sample rate must be a constant integer or float")
+DECL_COMPILE_ERROR (nodeFrequencyOutOfRange,                "A node's sample rate must be greater than zero and no more than 10MHz")
 DECL_COMPILE_ERROR (processorNeedsMainFunction,             "A processor must contain a main() function")
 DECL_COMPILE_ERROR (isRunFunctionSupposedToBeMain,          "A processor must contain a main() function. Perhaps this 'run' function was intended to be 'main'?")
 DECL_COMPILE_ERROR (multipleMainFunctions,                  "A processor cannot contain more than one main() function")

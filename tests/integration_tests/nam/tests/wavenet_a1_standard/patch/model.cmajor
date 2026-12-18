@@ -18,6 +18,20 @@ graph Model [[ main ]]
     input stream float<1> in;
     output stream float<1> out;
 
+    node model = ModelModel;
+
+    connection
+    {
+        in -> model.in;
+        model.out -> out;
+    }
+}
+
+graph ModelModel
+{
+    input stream float<1> in;
+    output stream float<1> out;
+
     namespace n = nam (float);
 
     node

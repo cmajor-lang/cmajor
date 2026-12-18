@@ -1437,6 +1437,30 @@ namespace cmaj::validation
                 CMAJ_ASSERT (node.clockMultiplierRatio == nullptr);
                 checkClockRatio (node.clockDividerRatio);
             }
+
+            if (node.fixedFrequency != nullptr)
+            {
+                CMAJ_ASSERT (node.clockMultiplierRatio == nullptr && node.clockDividerRatio == nullptr);
+                checkNodeFrequency (node.fixedFrequency);
+            }
+        }
+
+        void checkNodeFrequency (const AST::Property& frequency)
+        {
+            auto value = AST::getAsFoldedConstant (frequency);
+
+            if (value == nullptr)
+                throwError (frequency, Errors::nodeFrequencyMustBeConstant());
+
+            auto& type = getResultTypeOfValueOrThrowError (*value);
+
+            if (! (type.isPrimitiveInt() || type.isPrimitiveFloat()))
+                throwError (frequency, Errors::nodeFrequencyMustBeConstant());
+
+            auto f = value->getAsFloat64();
+
+            if (! f || ! (*f > 0 && *f <= 1.0e7))
+                throwError (frequency, Errors::nodeFrequencyOutOfRange());
         }
 
         void checkClockRatio (const AST::Property& ratio)

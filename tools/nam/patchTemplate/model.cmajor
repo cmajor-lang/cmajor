@@ -17,6 +17,19 @@ graph {NAME} [[ main ]]
 {
 {IOBLOCK}
 
+    node model = {NAME}Model{RATE};
+
+    connection
+    {
+        in -> model.in;
+        model.out -> out;
+    }
+}
+
+graph {NAME}Model
+{
+{IOBLOCK}
+
     namespace n = nam ({ELEMENT_TYPE});
 
     node

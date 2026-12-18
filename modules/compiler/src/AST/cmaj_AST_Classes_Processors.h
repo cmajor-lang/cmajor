@@ -1020,12 +1020,27 @@ struct GraphNode  : public Object
         return 1.0;
     }
 
+    bool hasFixedFrequency() const          { return fixedFrequency != nullptr; }
+
+    /// True if this node's fixed frequency differs from its parent's (or the parent's
+    /// frequency is only known at runtime), so its streams must be resampled.
+    bool needsResampling() const            { return nominalParentFrequency != 0; }
+
+    std::optional<double> getFixedFrequency() const
+    {
+        if (auto v = getAsFoldedConstant (fixedFrequency))
+            return v->getAsFloat64();
+
+        return {};
+    }
+
     void visitObjectsInScope (ObjectVisitor visit) override
     {
         visit (*this);
         visitObjectIfPossible (processorType, visit);
         visitObjectIfPossible (clockMultiplierRatio, visit);
         visitObjectIfPossible (clockDividerRatio, visit);
+        visitObjectIfPossible (fixedFrequency, visit);
         visitObjectIfPossible (arraySize, visit);
     }
 
@@ -1036,9 +1051,45 @@ struct GraphNode  : public Object
         X (4, ChildObject,     clockMultiplierRatio) \
         X (5, ChildObject,     clockDividerRatio) \
         X (6, ChildObject,     arraySize) \
+        X (7, ChildObject,     fixedFrequency) \
+        X (8, FloatProperty,   parentFrequencyMultiplier) \
+        X (9, FloatProperty,   nominalParentFrequency) \
+        X (10, FloatProperty,  minParentFrequency) \
+        X (11, FloatProperty,  maxParentFrequency) \
 
     CMAJ_DECLARE_PROPERTIES(CMAJ_PROPERTIES)
     #undef CMAJ_PROPERTIES
+};
+
+//==============================================================================
+/// The clock rate of a graph node relative to the root: a multiple of either the
+/// session frequency, or of a fixed frequency declared by this node or a parent.
+struct NodeClockRate
+{
+    double multiplier = 1.0;
+    std::optional<double> fixedFrequency;
+
+    NodeClockRate getRateOfChild (const GraphNode& child) const
+    {
+        if (child.hasFixedFrequency())
+            return { 1.0, child.getFixedFrequency() };
+
+        return { multiplier * child.getClockMultiplier(), fixedFrequency };
+    }
+
+    std::optional<double> getConstantFrequency() const
+    {
+        if (fixedFrequency)
+            return multiplier * *fixedFrequency;
+
+        return {};
+    }
+
+    bool operator< (const NodeClockRate& other) const
+    {
+        return std::make_pair (fixedFrequency.value_or (0.0), multiplier)
+                 < std::make_pair (other.fixedFrequency.value_or (0.0), other.multiplier);
+    }
 };
 
 //==============================================================================

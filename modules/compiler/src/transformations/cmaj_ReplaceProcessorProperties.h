@@ -53,15 +53,15 @@ static inline ProcessorPropertyReplacementState replaceProcessorProperties (AST:
         CMAJ_DO_NOT_VISIT_CONSTANTS
 
         const double maxFrequency, frequency;
-        double frequencyMultiplier = 1.0;
+        AST::NodeClockRate nodeRate;
         ProcessorPropertyReplacementState state;
 
         void visit (AST::GraphNode& node) override
         {
-            auto old = frequencyMultiplier;
-            frequencyMultiplier *= node.getClockMultiplier();
+            auto old = nodeRate;
+            nodeRate = nodeRate.getRateOfChild (node);
             super::visit (node);
-            frequencyMultiplier = old;
+            nodeRate = old;
         }
 
         void visit (AST::ProcessorProperty& pp) override
@@ -82,14 +82,18 @@ static inline ProcessorPropertyReplacementState replaceProcessorProperties (AST:
                     return;
 
                 case AST::ProcessorPropertyEnum::Enum::frequency:
-                    if (frequency != 0)
+                    if (auto fixedFrequency = nodeRate.getConstantFrequency())
                     {
-                        pp.replaceWith (allocator.createConstantFloat64 (pp.context.location, frequencyMultiplier * frequency));
+                        pp.replaceWith (allocator.createConstantFloat64 (pp.context.location, *fixedFrequency));
+                    }
+                    else if (frequency != 0)
+                    {
+                        pp.replaceWith (allocator.createConstantFloat64 (pp.context.location, nodeRate.multiplier * frequency));
                     }
                     else
                     {
                         auto& freq = AST::createVariableReference (pp.context, *state.frequencyVariable);
-                        auto& multiplier = allocator.createConstantFloat64 (frequencyMultiplier);
+                        auto& multiplier = allocator.createConstantFloat64 (nodeRate.multiplier);
                         pp.replaceWith (AST::createMultiply (pp.context, multiplier, freq));
                     }
 
@@ -97,14 +101,18 @@ static inline ProcessorPropertyReplacementState replaceProcessorProperties (AST:
                     return;
 
                 case AST::ProcessorPropertyEnum::Enum::period:
-                    if (frequency != 0)
+                    if (auto fixedFrequency = nodeRate.getConstantFrequency())
                     {
-                        pp.replaceWith (allocator.createConstantFloat64 (pp.context.location, 1.0 / (frequencyMultiplier * frequency)));
+                        pp.replaceWith (allocator.createConstantFloat64 (pp.context.location, 1.0 / *fixedFrequency));
+                    }
+                    else if (frequency != 0)
+                    {
+                        pp.replaceWith (allocator.createConstantFloat64 (pp.context.location, 1.0 / (nodeRate.multiplier * frequency)));
                     }
                     else
                     {
                         auto& freq = AST::createVariableReference (pp.context, *state.frequencyVariable);
-                        auto& multiplier = allocator.createConstantFloat64 (frequencyMultiplier);
+                        auto& multiplier = allocator.createConstantFloat64 (nodeRate.multiplier);
                         pp.replaceWith (AST::createDivide (pp.context, allocator.createConstantFloat64 (1.0),
                                                                        AST::createMultiply(pp.context, multiplier, freq)));
                     }
@@ -113,14 +121,18 @@ static inline ProcessorPropertyReplacementState replaceProcessorProperties (AST:
                     return;
 
                 case AST::ProcessorPropertyEnum::Enum::maxFrequency:
-                    if (maxFrequency != 0)
+                    if (auto fixedFrequency = nodeRate.getConstantFrequency())
                     {
-                        pp.replaceWith (allocator.createConstantFloat64 (pp.context.location, frequencyMultiplier * maxFrequency));
+                        pp.replaceWith (allocator.createConstantFloat64 (pp.context.location, *fixedFrequency));
+                    }
+                    else if (maxFrequency != 0)
+                    {
+                        pp.replaceWith (allocator.createConstantFloat64 (pp.context.location, nodeRate.multiplier * maxFrequency));
                     }
                     else
                     {
                         auto& freq = AST::createVariableReference (pp.context, *state.frequencyVariable);
-                        auto& multiplier = allocator.createConstantFloat64 (frequencyMultiplier);
+                        auto& multiplier = allocator.createConstantFloat64 (nodeRate.multiplier);
                         pp.replaceWith (AST::createMultiply (pp.context, multiplier, freq));
                     }
 
@@ -144,6 +156,72 @@ static inline ProcessorPropertyReplacementState replaceProcessorProperties (AST:
     visitor.visitObject (mainProcessor);
 
     return visitor.state;
+}
+
+//==============================================================================
+/// Works out which nodes with a fixed frequency need their streams resampling, and
+/// records the frequency of their parent graph. The nominal frequency is used to
+/// calculate latency when the real frequency is only known at runtime.
+static inline void prepareFixedFrequencyNodes (AST::Program& program, double nominalFrequency, double maxFrequency, bool useDynamicSampleRate)
+{
+    struct PrepareFixedFrequencyNodes  : public passes::PassAvoidingGenericFunctionsAndModules
+    {
+        using super = PassAvoidingGenericFunctionsAndModules;
+        using super::visit;
+
+        PrepareFixedFrequencyNodes (AST::Program& p, double f, double maxF, bool dynamic)
+            : super (p), nominalFrequency (f), maxFrequency (maxF), useDynamicSampleRate (dynamic) {}
+
+        CMAJ_DO_NOT_VISIT_CONSTANTS
+
+        const double nominalFrequency, maxFrequency;
+        const bool useDynamicSampleRate;
+        AST::NodeClockRate nodeRate;
+
+        void visit (AST::GraphNode& node) override
+        {
+            node.parentFrequencyMultiplier = 0;
+            node.nominalParentFrequency = 0;
+            node.minParentFrequency = 0;
+            node.maxParentFrequency = 0;
+
+            if (auto nodeFrequency = node.getFixedFrequency(); nodeFrequency && *nodeFrequency > 0)
+            {
+                if (auto parentFrequency = nodeRate.getConstantFrequency())
+                {
+                    if (*parentFrequency != *nodeFrequency)
+                        node.nominalParentFrequency = *parentFrequency;
+                }
+                else if (useDynamicSampleRate)
+                {
+                    node.parentFrequencyMultiplier = nodeRate.multiplier;
+                    node.nominalParentFrequency = nominalFrequency != 0 ? nodeRate.multiplier * nominalFrequency
+                                                                        : *nodeFrequency;
+                    node.minParentFrequency = std::min (node.nominalParentFrequency.get(), nodeRate.multiplier * 8000.0);
+                    node.maxParentFrequency = std::max (node.nominalParentFrequency.get(), nodeRate.multiplier * maxFrequency);
+                }
+                else if (nodeRate.multiplier * nominalFrequency != *nodeFrequency)
+                {
+                    node.parentFrequencyMultiplier = nodeRate.multiplier;
+                    node.nominalParentFrequency = nodeRate.multiplier * nominalFrequency;
+                }
+
+                if (node.needsResampling() && node.minParentFrequency == 0)
+                {
+                    node.minParentFrequency = node.nominalParentFrequency.get();
+                    node.maxParentFrequency = node.nominalParentFrequency.get();
+                }
+            }
+
+            auto old = nodeRate;
+            nodeRate = nodeRate.getRateOfChild (node);
+            super::visit (node);
+            nodeRate = old;
+        }
+    };
+
+    PrepareFixedFrequencyNodes visitor (program, nominalFrequency, maxFrequency, useDynamicSampleRate);
+    visitor.visitObject (program.getMainProcessor());
 }
 
 }

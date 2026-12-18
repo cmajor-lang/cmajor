@@ -22,7 +22,7 @@ namespace cmaj::transformations
 
 /*
     Binary module format:
-        - 8 bytes header "Cmaj0001"
+        - 8 bytes header "Cmaj0002"
         - 8 bytes xxHash64 of the rest of the file
         - compressed int: number of main top-level objects
         - Series of objects (first ones being the top-level objects), where an object is:

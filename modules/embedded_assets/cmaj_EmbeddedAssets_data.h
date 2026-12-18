@@ -3306,6 +3306,9 @@ struct Files
         "        if (node.clockDivider !== undefined)\n"
         "            badges.push ({ kind: \"clock\", text: `rate \303\267${node.clockDivider}` });\n"
         "\n"
+        "        if (node.fixedFrequency !== undefined)\n"
+        "            badges.push ({ kind: \"clock\", text: `@ ${node.fixedFrequency / 1000} kHz` });\n"
+        "\n"
         "        return badges;\n"
         "    }\n"
         "\n"
@@ -22493,7 +22496,7 @@ struct Files
         File { "panel_api/cmaj-patch-panel.js", std::string_view (panel_api_cmajpatchpanel_js, 42027) },
         File { "panel_api/cmaj-patch-graph/activity.js", std::string_view (panel_api_cmajpatchgraph_activity_js, 11460) },
         File { "panel_api/cmaj-patch-graph/layered-layout.js", std::string_view (panel_api_cmajpatchgraph_layeredlayout_js, 35474) },
-        File { "panel_api/cmaj-patch-graph/layout.js", std::string_view (panel_api_cmajpatchgraph_layout_js, 32130) },
+        File { "panel_api/cmaj-patch-graph/layout.js", std::string_view (panel_api_cmajpatchgraph_layout_js, 32268) },
         File { "panel_api/cmaj-patch-graph/patch-graph-view.js", std::string_view (panel_api_cmajpatchgraph_patchgraphview_js, 28442) },
         File { "panel_api/cmaj-patch-graph/render-svg.js", std::string_view (panel_api_cmajpatchgraph_rendersvg_js, 21615) },
         File { "panel_api/core/audio-streams.js", std::string_view (panel_api_core_audiostreams_js, 4579) },

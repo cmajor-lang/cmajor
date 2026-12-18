@@ -1695,6 +1695,31 @@ If no policy is specified, default policies are applied. For an oversampled node
 
 Note that for obvious reasons, only streams with scalar data types can be interpolated. If you try to use other types, you'll get a compile error.
 
+#### Fixed-rate nodes
+
+Some processors only work correctly at one particular sample rate, for example a neural amp model that was trained at 48kHz. A node can be declared to run at a fixed frequency, regardless of the rate of the graph that contains it, by using the `@` operator:
+
+```cpp
+node amp = AmpModel @ 48000;
+```
+
+The frequency must be a constant integer or floating point value. Inside the node, `processor.frequency` and `processor.period` reflect this fixed rate, and any nodes within it that are over- or under-sampled are clocked relative to it.
+
+When the node's frequency differs from its parent graph's, its stream connections are resampled automatically, and the node is run as many times as needed to keep up. The ratio doesn't need to be a whole number, and the parent's frequency doesn't need to be known until runtime. When the two frequencies turn out to be the same, the node's streams are passed straight through, with no resampling and no added latency.
+
+The resampling policy can be chosen with the same specifiers as for over/under-sampled nodes, and must be the same for all the node's input connections, and for all its output connections:
+
+```cpp
+connection [sinc]   source -> amp.in;   // the default: a windowed sinc filter, which also removes aliasing
+connection [best]   amp.out -> out;     // a longer sinc filter, for the highest quality
+connection [linear] source -> amp.in;   // linear interpolation: cheaper, with no added latency, but lower quality
+connection [latch]  source -> amp.in;   // repeats the most recent value
+```
+
+Streams of floating point values default to `sinc`, and other types are always latched.
+
+Resampling adds latency, which is included in the graph's latency, measured in the parent graph's frames. The outputs are delayed by one of the node's own frames, plus 16 frames (or 32 for `best`) of the slower of the two rates for each side that uses a sinc filter. For example, a node running at 48kHz inside a 44.1kHz graph, using `sinc` on both sides, adds about 33 frames. When the parent's frequency is only known at runtime, the latency is calculated using the nominal frequency from the build settings.
+
 #### Declaring and Detecting Processor Latency
 
 The special property `processor.latency` is used to get and set the latency of a processor.

@@ -29,7 +29,7 @@ static constexpr uint64_t maxVectorSize            = 256;
 using ArraySize = uint32_t;
 
 static constexpr std::string_view getSpecialisedFunctionSuffix()     { return "_specialised"; }
-static constexpr std::string_view getBinaryProgramHeader()           { return "Cmaj0001"; }
+static constexpr std::string_view getBinaryProgramHeader()           { return "Cmaj0002"; }
 
 static bool isSpecialFunctionName (const Strings& sp, PooledString name)
 {

@@ -30,12 +30,12 @@ static inline void cloneGraphNodes (AST::Program& program)
 
         void visit (AST::GraphNode& node) override
         {
-            auto oldMultiplier = nodeMultiplier;
-            nodeMultiplier *= node.getClockMultiplier();
+            auto oldRate = nodeRate;
+            nodeRate = nodeRate.getRateOfChild (node);
 
             super::visit (node);
 
-            auto processorWithRate = findOrCreateProcessorWithRate (node.getProcessorType(), nodeMultiplier);
+            auto processorWithRate = findOrCreateProcessorWithRate (node.getProcessorType(), nodeRate);
 
             if (processorWithRate != node.getProcessorType())
             {
@@ -51,33 +51,33 @@ static inline void cloneGraphNodes (AST::Program& program)
                 });
             }
 
-            nodeMultiplier = oldMultiplier;
+            nodeRate = oldRate;
         }
 
-        ptr<AST::ProcessorBase> findOrCreateProcessorWithRate (ptr<AST::ProcessorBase> processor, double multiplier)
+        ptr<AST::ProcessorBase> findOrCreateProcessorWithRate (ptr<AST::ProcessorBase> processor, AST::NodeClockRate rate)
         {
             auto& processorInstances = processorMultipliers[processor];
 
             if (processorInstances.empty())
             {
-                processorInstances[multiplier] = processor;
+                processorInstances[rate] = processor;
                 return processor;
             }
 
-            auto processorInstance = processorInstances.find (multiplier);
+            auto processorInstance = processorInstances.find (rate);
 
             if (processorInstance != processorInstances.end())
                 return processorInstance->second;
 
             auto& clone = AST::createClonedSiblingModule (*processor, false);
-            processorInstances[multiplier] = clone;
+            processorInstances[rate] = clone;
 
             return clone;
         }
 
-        double nodeMultiplier = 1.0;
+        AST::NodeClockRate nodeRate;
 
-        using ProcessorInstancesMapType = std::map<double, ptr<AST::ProcessorBase>>;
+        using ProcessorInstancesMapType = std::map<AST::NodeClockRate, ptr<AST::ProcessorBase>>;
 
         std::map<ptr<AST::ProcessorBase>, ProcessorInstancesMapType> processorMultipliers;
     };

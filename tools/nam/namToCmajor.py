@@ -767,10 +767,20 @@ def generate (model, options):
 
     return gen
 
+def getRateSuffix (model, options):
+    """The model runs at the rate it was trained at, with its streams resampled to and from the host's rate"""
+    sampleRate = getSampleRate (model)
+
+    if not options.resample or sampleRate <= 0:
+        return ""
+
+    return f" @ {int (sampleRate)}" if sampleRate == int (sampleRate) else f" @ {sampleRate}"
+
 def replacePlaceholders (text, gen, options, model):
     description = model.get ("metadata", {}).get ("name") or "Neural Amp Modeler model"
 
     return text.replace ("{NODES}", "\n".join (gen.nodes)) \
+               .replace ("{RATE}", getRateSuffix (model, options)) \
                .replace ("{NAME}", options.name) \
                .replace ("{DESCRIPTION}", description) \
                .replace ("{SOURCE}", os.path.basename (options.model)) \
@@ -812,6 +822,8 @@ def main (argv):
     parser.add_argument ("--noPrewarm", dest = "prewarm", action = "store_false", help = "don't prewarm the model's state, as NAM does in Reset()")
     parser.add_argument ("--slimmableSize", type = float, default = 1.0, help = "for slimmable models, the size (0 to 1) to convert, as NAM's SetSlimmableSize(); the default is the full model")
     parser.add_argument ("--useFloat64", action = "store_true", help = "generate a float64 model instead of float32")
+    parser.add_argument ("--noResampling", dest = "resample", action = "store_false",
+                         help = "run the model at the host's rate, rather than resampling to the rate it was trained at")
     options = parser.parse_args (argv)
 
     with open (options.model, "r") as f:

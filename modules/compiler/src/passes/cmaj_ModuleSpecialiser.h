@@ -152,6 +152,16 @@ struct ModuleSpecialiser  : public Pass
         if (graphNode && graphNode->getClockMultiplier() != 1.0)
             specialisedName = specialisedName + "_" + std::to_string (graphNode->getClockMultiplier());
 
+        if (graphNode && graphNode->hasFixedFrequency())
+        {
+            auto frequency = graphNode->getFixedFrequency();
+
+            if (! frequency)
+                return {};
+
+            specialisedName = specialisedName + "_at" + std::to_string (*frequency);
+        }
+
         auto specialisedNamePooled = target.getStringPool().get (specialisedName);
 
         if (auto existingInstance = target.getParentNamespace().findChildModule (specialisedNamePooled))

@@ -994,6 +994,12 @@ private:
                 item.addContent (" / ");
                 addObject (item, *divider);
             }
+
+            if (auto frequency = n.fixedFrequency.getObject())
+            {
+                item.addContent (" @ ");
+                addObject (item, *frequency);
+            }
         }
     }
 

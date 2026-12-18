@@ -89,7 +89,21 @@ struct FlattenGraph
 
         void addNode (AST::GraphNode& node, bool useStateForIO)
         {
-            if (node.getClockMultiplier() != 1.0)
+            if (node.needsResampling())
+            {
+                auto& fixedRateWrapper = OversamplingTransformation::buildFixedRateTransform (*node.getProcessorType(),
+                                                                                              getEndpointInterpolationStrategy (node),
+                                                                                              *node.getFixedFrequency(),
+                                                                                              node.parentFrequencyMultiplier,
+                                                                                              node.nominalParentFrequency,
+                                                                                              node.minParentFrequency,
+                                                                                              node.maxParentFrequency);
+
+                getProcessorInfo (fixedRateWrapper).usesProcessorId = getProcessorInfo (*node.getProcessorType()).usesProcessorId;
+
+                node.processorType.createReferenceTo (fixedRateWrapper);
+            }
+            else if (node.getClockMultiplier() != 1.0)
             {
                 int32_t multiplierRatio = 1, dividerRatio = 1;
 

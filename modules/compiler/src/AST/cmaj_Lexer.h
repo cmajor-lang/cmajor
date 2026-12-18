@@ -109,7 +109,8 @@ namespace LexerToken
         X(">>",     rightShift) \
         X(">=",     greaterThanOrEqual) \
         X(">",      greaterThan) \
-        X("~",      bitwiseNot)
+        X("~",      bitwiseNot) \
+        X("@",      at)
 
     #define CMAJ_DECLARE_OPERATOR(text, name)  static constexpr LexerTokenType operator_ ## name { text };
     CMAJ_OPERATOR_LIST (CMAJ_DECLARE_OPERATOR)

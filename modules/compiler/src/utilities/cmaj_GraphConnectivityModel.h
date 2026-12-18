@@ -22,6 +22,74 @@ namespace cmaj
 {
 
 //==============================================================================
+/// Settings shared by the code that resamples the streams of fixed-frequency nodes
+/// and the code that calculates their latency.
+struct FixedRateResampling
+{
+    /// Turns the interpolation mode requested for one side of a node into the one used
+    static AST::InterpolationTypeEnum::Enum getMode (AST::InterpolationTypeEnum::Enum requested)
+    {
+        if (requested == AST::InterpolationTypeEnum::Enum::none)
+            return AST::InterpolationTypeEnum::Enum::sinc;
+
+        if (requested == AST::InterpolationTypeEnum::Enum::fast)
+            return AST::InterpolationTypeEnum::Enum::linear;
+
+        return requested;
+    }
+
+    /// The half-width of the sinc kernel, in samples at the slower of the two rates
+    static int getKernelHalfWidth (AST::InterpolationTypeEnum::Enum mode)
+    {
+        if (mode == AST::InterpolationTypeEnum::Enum::sinc)  return 16;
+        if (mode == AST::InterpolationTypeEnum::Enum::best)  return 32;
+
+        return 0;
+    }
+
+    /// The Kaiser window beta for the sinc kernel
+    static double getKernelBeta (AST::InterpolationTypeEnum::Enum mode)
+    {
+        return mode == AST::InterpolationTypeEnum::Enum::best ? 10.0 : 7.0;
+    }
+
+    static constexpr int kernelTablePointsPerSample = 512;
+
+    static bool hasFloatStreams (const AST::ProcessorBase& processor, bool inputs)
+    {
+        for (auto& endpoint : processor.endpoints.iterateAs<AST::EndpointDeclaration>())
+            if (endpoint.isStream() && endpoint.isInput == inputs && endpoint.getSingleDataType().isFloatOrVectorOfFloat())
+                return true;
+
+        return false;
+    }
+
+    /// The node's latency in frames of its parent, at the given parent frequency. If the frequencies
+    /// are the same, its streams are passed straight through, so add no latency.
+    static double getLatency (const AST::GraphNode& node, double parentFrequency,
+                              AST::InterpolationTypeEnum::Enum inputMode, AST::InterpolationTypeEnum::Enum outputMode)
+    {
+        auto& processor = *node.getProcessorType();
+        auto nodeFrequency = *node.getFixedFrequency();
+
+        if (std::llround (parentFrequency) == std::llround (nodeFrequency))
+            return processor.getLatency();
+
+        auto slowPeriod = std::max (nodeFrequency, parentFrequency);
+
+        auto inputHalfWidth  = hasFloatStreams (processor, true)  ? getKernelHalfWidth (getMode (inputMode))  : 0;
+        auto outputHalfWidth = hasFloatStreams (processor, false) ? getKernelHalfWidth (getMode (outputMode)) : 0;
+
+        // In units of 1 / (parentFrequency * nodeFrequency) seconds, a parent frame lasts nodeFrequency
+        // units, and a frame of the node lasts parentFrequency units
+        auto delay = (inputHalfWidth + outputHalfWidth) * slowPeriod
+                       + (processor.getLatency() + 1.0) * parentFrequency;
+
+        return delay / nodeFrequency;
+    }
+};
+
+//==============================================================================
 struct GraphConnectivityModel
 {
     GraphConnectivityModel() = default;
@@ -112,6 +180,10 @@ struct GraphConnectivityModel
                     longest = std::max (longest, source.node->getLongestDelayFromSource (visited));
 
             visited.pop_back();
+
+            if (node.needsResampling() && node.getFixedFrequency())
+                return longest + FixedRateResampling::getLatency (node, node.nominalParentFrequency,
+                                                                  inputInterpolationMode, outputInterpolationMode);
 
             return longest + node.getProcessorType()->getLatency() / node.getClockMultiplier();
         }

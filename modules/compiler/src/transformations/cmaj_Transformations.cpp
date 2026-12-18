@@ -129,6 +129,7 @@ void prepareForCodeGen (AST::Program& program,
     CMAJ_ASSERT (buildSettings.getMaxBlockSize() != 0 && buildSettings.getEventBufferSize() != 0);
 
     cloneGraphNodes (program);
+    prepareFixedFrequencyNodes (program, buildSettings.getFrequency(), buildSettings.getMaxFrequency(), useDynamicSampleRate);
 
     auto processorReplacementState = replaceProcessorProperties (program, buildSettings.getMaxFrequency(), buildSettings.getFrequency(), useDynamicSampleRate);
 
