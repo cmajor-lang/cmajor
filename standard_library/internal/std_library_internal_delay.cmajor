@@ -48,6 +48,36 @@ namespace std::intrinsics::delay
         }
     }
 
+    /// A delay on a pair of input/output streams whose length, from 0 up to maxDelayLength,
+    /// is set by an event. Unlike the other delays, this runs in the normal order of the graph,
+    /// so a length of 0 passes the input straight through.
+    processor VariableStreamDelay (using StreamType, int maxDelayLength)
+    {
+        input stream StreamType in;
+        output stream StreamType out;
+        input event int32 delayLength;
+
+        event delayLength (int32 newLength)
+        {
+            length = clamp (newLength, 0, maxDelayLength);
+        }
+
+        StreamType[maxDelayLength + 1] buffer;
+        wrap<maxDelayLength + 1> pos;
+        int32 length;
+
+        void main()
+        {
+            loop
+            {
+                buffer[pos] = in;
+                out <- buffer.at (int32 (pos) - length);
+                ++pos;
+                advance();
+            }
+        }
+    }
+
     /// A delay that acts on a pair of input/output values
     processor ValueDelay (using ValueType, int delayLength)
     {

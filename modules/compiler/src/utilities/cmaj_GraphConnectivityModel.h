@@ -77,15 +77,21 @@ struct FixedRateResampling
 
         auto slowPeriod = std::max (nodeFrequency, parentFrequency);
 
-        auto inputHalfWidth  = hasFloatStreams (processor, true)  ? getKernelHalfWidth (getMode (inputMode))  : 0;
-        auto outputHalfWidth = hasFloatStreams (processor, false) ? getKernelHalfWidth (getMode (outputMode)) : 0;
-
         // In units of 1 / (parentFrequency * nodeFrequency) seconds, a parent frame lasts nodeFrequency
         // units, and a frame of the node lasts parentFrequency units
-        auto delay = (inputHalfWidth + outputHalfWidth) * slowPeriod
+        auto delay = getTotalKernelHalfWidth (processor, inputMode, outputMode) * slowPeriod
                        + (processor.getLatency() + 1.0) * parentFrequency;
 
         return delay / nodeFrequency;
+    }
+
+    /// The half-widths of the input and output sinc kernels added together
+    static int getTotalKernelHalfWidth (const AST::ProcessorBase& processor,
+                                        AST::InterpolationTypeEnum::Enum inputMode, AST::InterpolationTypeEnum::Enum outputMode)
+    {
+        auto inputHalfWidth  = hasFloatStreams (processor, true)  ? getKernelHalfWidth (getMode (inputMode))  : 0;
+        auto outputHalfWidth = hasFloatStreams (processor, false) ? getKernelHalfWidth (getMode (outputMode)) : 0;
+        return inputHalfWidth + outputHalfWidth;
     }
 };
 
@@ -167,25 +173,54 @@ struct GraphConnectivityModel
             return outputInterpolationMode;
         }
 
-        double getLongestDelayFromSource (std::vector<const Node*>& visited) const
+        /// The latency that this node itself adds, in frames of its parent graph. If graphFrequency
+        /// is given, it's the parent graph's real frequency, which is used instead of the nominal one
+        /// for anything whose rate is only known at runtime.
+        double getOwnLatency (std::optional<double> graphFrequency) const
         {
-            if (std::find (visited.begin(), visited.end(), this) != visited.end())
-                return 0;
-
-            double longest = 0;
-            visited.push_back (this);
-
-            for (auto& source : sources)
-                if (source.node)
-                    longest = std::max (longest, source.node->getLongestDelayFromSource (visited));
-
-            visited.pop_back();
-
             if (node.needsResampling() && node.getFixedFrequency())
-                return longest + FixedRateResampling::getLatency (node, node.nominalParentFrequency,
-                                                                  inputInterpolationMode, outputInterpolationMode);
+            {
+                auto parentFrequency = (graphFrequency && node.parentFrequencyMultiplier != 0)
+                                          ? *graphFrequency : node.nominalParentFrequency.get();
 
-            return longest + node.getProcessorType()->getLatency() / node.getClockMultiplier();
+                return FixedRateResampling::getLatency (node, parentFrequency, inputInterpolationMode, outputInterpolationMode);
+            }
+
+            auto multiplier = node.getClockMultiplier();
+
+            if (graphFrequency)
+                if (auto graph = getNestedGraphAtParentRate())
+                    return GraphConnectivityModel (*graph).calculateTotalDelay (*graphFrequency * multiplier) / multiplier;
+
+            return node.getProcessorType()->getLatency() / multiplier;
+        }
+
+        /// True if this node is resampled from a parent rate that's only known at runtime
+        bool isResampledAtRuntimeRate() const
+        {
+            return node.needsResampling() && node.getFixedFrequency() && node.parentFrequencyMultiplier != 0;
+        }
+
+        /// The nested graph that this node runs at its parent's rate (or a multiple of it), if it is one
+        ptr<const AST::Graph> getNestedGraphAtParentRate() const
+        {
+            if (! node.hasFixedFrequency())
+                if (auto graph = node.getProcessorType()->getAsGraph())
+                    return *graph;
+
+            return {};
+        }
+
+        /// True if the latency that this node itself adds depends on a rate that's only known at runtime
+        bool hasRuntimeLatency() const
+        {
+            if (isResampledAtRuntimeRate())
+                return true;
+
+            if (auto graph = getNestedGraphAtParentRate())
+                return GraphConnectivityModel (*graph).hasRuntimeLatency();
+
+            return false;
         }
 
         void setIndirectConnectionFlag()
@@ -224,51 +259,62 @@ struct GraphConnectivityModel
                 continue;
             }
 
-            AST::ObjectRefVector<const AST::EndpointInstance> sourceEndpoints;
-
-            if (auto element = AST::castToSkippingReferences<AST::GetElement> (source))
+            for (auto sourceEndpoint : getSourceEndpoints (source))
             {
-                if (auto value = AST::castToSkippingReferences<AST::ValueBase> (element->parent))
-                    sourceEndpoints = getUsedEndpointInstances (*value);
-                else
-                    sourceEndpoints.push_back (*AST::castToSkippingReferences<AST::EndpointInstance> (element->parent));
-            }
-            else if (auto instance = AST::castToSkippingReferences<AST::EndpointInstance> (source))
-            {
-                sourceEndpoints.push_back (*instance);
-            }
-            else if (auto value = AST::castToSkippingReferences<AST::ValueBase> (source))
-            {
-                sourceEndpoints = getUsedEndpointInstances (*value);
-            }
-
-            for (auto sourceEndpoint : sourceEndpoints)
-            {
-                auto sourceNode = AST::castToSkippingReferences<AST::GraphNode> (sourceEndpoint->node);
-
-                if (sourceNode == nullptr)
-                    if (auto element = AST::castToSkippingReferences<AST::GetElement> (sourceEndpoint->node))
-                        sourceNode = AST::castToSkippingReferences<AST::GraphNode> (element->parent);
+                auto sourceNode = getNodeOf (sourceEndpoint);
 
                 for (auto& dest : c.dests)
                 {
-                    ptr<AST::EndpointInstance>  destEndpoint;
-
-                    if (auto element = AST::castToSkippingReferences<AST::GetElement> (dest))
-                        destEndpoint = AST::castToSkippingReferences<AST::EndpointInstance> (element->parent);
-                    else
-                        destEndpoint = AST::castToSkippingReferences<AST::EndpointInstance> (dest);
-
-                    auto destNode = AST::castToSkippingReferences<AST::GraphNode> (destEndpoint->node);
-
-                    if (destNode == nullptr)
-                        if (auto element = AST::castToSkippingReferences<AST::GetElement> (destEndpoint->node))
-                            destNode = AST::castToSkippingReferences<AST::GraphNode> (element->parent);
-
-                    addConnection (c, sourceNode, destNode, sourceEndpoint, *destEndpoint);
+                    auto& destEndpoint = getDestEndpoint (dest);
+                    addConnection (c, sourceNode, getNodeOf (destEndpoint), sourceEndpoint, destEndpoint);
                 }
             }
         }
+    }
+
+    /// The endpoints that one of a connection's sources reads
+    static AST::ObjectRefVector<const AST::EndpointInstance> getSourceEndpoints (const AST::Property& source)
+    {
+        AST::ObjectRefVector<const AST::EndpointInstance> sourceEndpoints;
+
+        if (auto element = AST::castToSkippingReferences<AST::GetElement> (source))
+        {
+            if (auto value = AST::castToSkippingReferences<AST::ValueBase> (element->parent))
+                sourceEndpoints = getUsedEndpointInstances (*value);
+            else
+                sourceEndpoints.push_back (*AST::castToSkippingReferences<AST::EndpointInstance> (element->parent));
+        }
+        else if (auto instance = AST::castToSkippingReferences<AST::EndpointInstance> (source))
+        {
+            sourceEndpoints.push_back (*instance);
+        }
+        else if (auto value = AST::castToSkippingReferences<AST::ValueBase> (source))
+        {
+            sourceEndpoints = getUsedEndpointInstances (*value);
+        }
+
+        return sourceEndpoints;
+    }
+
+    /// The endpoint that one of a connection's dests writes to
+    static AST::EndpointInstance& getDestEndpoint (const AST::Property& dest)
+    {
+        if (auto element = AST::castToSkippingReferences<AST::GetElement> (dest))
+            return *AST::castToSkippingReferences<AST::EndpointInstance> (element->parent);
+
+        return *AST::castToSkippingReferences<AST::EndpointInstance> (dest);
+    }
+
+    /// The node that an endpoint instance belongs to, or nullptr for one of the graph's own endpoints
+    static ptr<const AST::GraphNode> getNodeOf (const AST::EndpointInstance& endpoint)
+    {
+        if (auto node = AST::castToSkippingReferences<AST::GraphNode> (endpoint.node))
+            return node;
+
+        if (auto element = AST::castToSkippingReferences<AST::GetElement> (endpoint.node))
+            return AST::castToSkippingReferences<AST::GraphNode> (element->parent);
+
+        return {};
     }
 
     void addConnection (const AST::Connection& c,
@@ -307,22 +353,136 @@ struct GraphConnectivityModel
         }
     }
 
-    double calculateTotalDelay()
+    //==============================================================================
+    /// Calculates the latencies of the nodes and connections in the graph, in frames of the
+    /// graph. If graphFrequency is given, it's the graph's real frequency, which is used
+    /// instead of the nominal one for anything whose rate is only known at runtime.
+    struct LatencyCalculator
     {
+        LatencyCalculator (std::optional<double> f) : graphFrequency (f) {}
+
+        /// The latency of the signal at the node's outputs
+        double getOutputLatency (const Node& node)
+        {
+            if (auto found = outputLatencies.find (std::addressof (node)); found != outputLatencies.end())
+                return found->second;
+
+            // A node can only be revisited along a chain of connections between elements of a node array
+            if (std::find (inProgress.begin(), inProgress.end(), std::addressof (node)) != inProgress.end())
+            {
+                ++numRevisits;
+                return 0;
+            }
+
+            auto revisitsBefore = numRevisits;
+            inProgress.push_back (std::addressof (node));
+            auto latency = getInputLatency (node) + node.getOwnLatency (graphFrequency);
+            inProgress.pop_back();
+
+            // A result that depends on where the chain was entered can't be reused
+            if (numRevisits == revisitsBefore)
+                outputLatencies[std::addressof (node)] = latency;
+
+            return latency;
+        }
+
+        /// The latency of the latest signal arriving at any of the node's inputs
+        double getInputLatency (const Node& node)
+        {
+            double longest = 0;
+
+            for (auto& source : node.sources)
+                longest = std::max (longest, getArrivalLatency (source));
+
+            return longest;
+        }
+
+        /// The latency of the signal that a connection delivers
+        double getArrivalLatency (const Node::Source& source)
+        {
+            return source.node != nullptr ? getOutputLatency (*source.node) : 0.0;
+        }
+
+        const std::optional<double> graphFrequency;
+
+    private:
+        std::unordered_map<const Node*, double> outputLatencies;
+        std::vector<const Node*> inProgress;
+        size_t numRevisits = 0;
+    };
+
+    /// The graph's latency: the longest latency of any of its outputs
+    double calculateTotalDelay (std::optional<double> graphFrequency = {}) const
+    {
+        LatencyCalculator calculator (graphFrequency);
         double longest = 0;
-        std::vector<const Node*> visited;
 
         for (auto& n : nodes)
-        {
             if (n.isDirectlyConnectedToOutput)
-            {
-                visited.clear();
-                longest = std::max (longest, n.getLongestDelayFromSource (visited));
-            }
-        }
+                longest = std::max (longest, calculator.getOutputLatency (n));
 
         return longest;
     }
+
+    /// True if any node's latency depends on a rate that's only known at runtime
+    bool hasRuntimeLatency() const
+    {
+        for (auto& n : nodes)
+            if (n.hasRuntimeLatency())
+                return true;
+
+        return false;
+    }
+
+    /// The highest frequency that the graph can run at, if its latency depends on a
+    /// rate that's only known at runtime, or 0 if it doesn't
+    double getMaxRuntimeFrequency() const
+    {
+        for (auto& n : nodes)
+        {
+            if (n.isResampledAtRuntimeRate())
+                return n.node.maxParentFrequency;
+
+            if (auto graph = n.getNestedGraphAtParentRate())
+                if (auto f = GraphConnectivityModel (*graph).getMaxRuntimeFrequency(); f > 0)
+                    return f / n.node.getClockMultiplier();
+        }
+
+        return 0;
+    }
+
+    /// Finds which nodes' output latencies depend on a rate that's only known at runtime
+    struct RuntimeDependencies
+    {
+        bool dependsOnRuntimeRate (const Node& node)
+        {
+            if (auto found = results.find (std::addressof (node)); found != results.end())
+                return found->second;
+
+            if (std::find (inProgress.begin(), inProgress.end(), std::addressof (node)) != inProgress.end())
+                return false;
+
+            inProgress.push_back (std::addressof (node));
+            auto result = node.hasRuntimeLatency() || anySourceDependsOnRuntimeRate (node);
+            inProgress.pop_back();
+
+            results[std::addressof (node)] = result;
+            return result;
+        }
+
+        bool anySourceDependsOnRuntimeRate (const Node& node)
+        {
+            for (auto& source : node.sources)
+                if (source.node != nullptr && dependsOnRuntimeRate (*source.node))
+                    return true;
+
+            return false;
+        }
+
+    private:
+        std::unordered_map<const Node*, bool> results;
+        std::vector<const Node*> inProgress;
+    };
 
 private:
 

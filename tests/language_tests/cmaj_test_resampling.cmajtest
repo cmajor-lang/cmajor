@@ -224,7 +224,7 @@ processor ExpectCount (int64 innerRate)
         for (int64 frame = 0; frame < 90; ++frame)
         {
             let expected = max (0_L, (frame * innerRate) / outerRate - 1);
-            out <- (int64 (in) == expected) ? 1 : 0;
+            out <- (int64 (in) == expected) ? 1 : 2;
             advance();
         }
 
@@ -232,6 +232,8 @@ processor ExpectCount (int64 innerRate)
     }
 }
 
+// Each input is 1 for a pass, 2 for a failure and -1 once finished, and reads 0 until
+// the latency compensation delays in front of it have filled
 processor AllPass
 {
     input stream int in1, in2, in3, in4;
@@ -241,10 +243,10 @@ processor AllPass
     {
         loop
         {
-            if (in1 == -1)
+            if (in1 == -1 && in2 == -1 && in3 == -1 && in4 == -1)
                 out <- -1;
             else
-                out <- (in1 == 1 && in2 == 1 && in3 == 1 && in4 == 1) ? 1 : 0;
+                out <- (in1 == 2 || in2 == 2 || in3 == 2 || in4 == 2) ? 0 : 1;
 
             advance();
         }
@@ -354,7 +356,7 @@ processor ExpectRamp (using T, float64 innerRate)
                 value = float64 (in);
 
             let error = abs (value - expected);
-            out <- (frame == 0 || error < 0.0005) ? 1 : 0;
+            out <- (frame == 0 || error < 0.0005) ? 1 : 2;
             advance();
         }
 
@@ -362,6 +364,8 @@ processor ExpectRamp (using T, float64 innerRate)
     }
 }
 
+// Each input is 1 for a pass, 2 for a failure and -1 once finished, and reads 0 until
+// the latency compensation delays in front of it have filled
 processor AllPass
 {
     input stream int in1, in2, in3;
@@ -371,10 +375,10 @@ processor AllPass
     {
         loop
         {
-            if (in1 == -1)
+            if (in1 == -1 && in2 == -1 && in3 == -1)
                 out <- -1;
             else
-                out <- (in1 == 1 && in2 == 1 && in3 == 1) ? 1 : 0;
+                out <- (in1 == 2 || in2 == 2 || in3 == 2) ? 0 : 1;
 
             advance();
         }
@@ -662,7 +666,7 @@ processor ExpectSine (using T, float64 innerRate, int halfWidth)
                 value = float64 (in);
 
             let expected = sin (2.0 * pi * 1000.0 * (frame - delay) / outerRate);
-            out <- (frame < 70 || abs (value - expected) < 0.001) ? 1 : 0;
+            out <- (frame < 70 || abs (value - expected) < 0.001) ? 1 : 2;
             advance();
         }
 
@@ -670,6 +674,8 @@ processor ExpectSine (using T, float64 innerRate, int halfWidth)
     }
 }
 
+// Each input is 1 for a pass, 2 for a failure and -1 once finished, and reads 0 until
+// the latency compensation delays in front of it have filled
 processor AllPass
 {
     input stream int in1, in2, in3;
@@ -679,10 +685,10 @@ processor AllPass
     {
         loop
         {
-            if (in1 == -1)
+            if (in1 == -1 && in2 == -1 && in3 == -1)
                 out <- -1;
             else
-                out <- (in1 == 1 && in2 == 1 && in3 == 1) ? 1 : 0;
+                out <- (in1 == 2 || in2 == 2 || in3 == 2) ? 0 : 1;
 
             advance();
         }

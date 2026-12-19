@@ -2951,6 +2951,8 @@ graph G [[main]]
 }
 
 ## testProcessor()
+// Latency compensation lines up every path into check, so once the longest path's
+// latency has passed, |in| is the number of paths
 
 graph G [[ main ]]
 {
@@ -2996,7 +2998,7 @@ graph G [[ main ]]
          d1 = DelayGraph (10),
          d2 = DelayProcessor (11),
          d3 = DelayProcessor (12),
-         check = ExpectAbs (23, 7, 1);
+         check = ExpectAbs (21, 70, 3);
 
     connection
     {
@@ -3036,7 +3038,7 @@ graph G [[ main ]]
     node s1 = SquareWave (30),
          d1 = DelayProcessor (15),
          d2 = DelayGraph (15),
-         check = ExpectAbs (30, 30, 1);
+         check = ExpectAbs (30, 60, 5);
 
     connection
     {
@@ -3055,7 +3057,7 @@ graph G [[ main ]]
     node s1 = SquareWave (30),
          d1 = DelayProcessor (15),
          d2 = DelayGraph (15),
-         check = ExpectAbs (30, 40, 1);
+         check = ExpectAbs (30, 60, 5);
 
     connection
     {
@@ -3076,7 +3078,7 @@ graph G [[ main ]]
          d2 = DelayGraph (10),
          d3 = DelayProcessor (10),
          d4 = DelayProcessor (2),
-         check = ExpectAbs (30, 50, 1);
+         check = ExpectAbs (20, 70, 5);
 
     connection
     {
@@ -3098,7 +3100,7 @@ graph G [[ main ]]
          d2 = DelayGraph (10),
          d3 = DelayProcessor (10),
          d4 = DelayProcessor (2),
-         check = ExpectAbs (25, 25, 0);
+         check = ExpectAbs (20, 70, 6);
 
     connection
     {
@@ -3107,6 +3109,254 @@ graph G [[ main ]]
         s1 -> d2 -> d1 -> check;
         s1 -> d3 -> check;
         s1 -> check -> out;
+    }
+}
+
+## testProcessor()
+// The inputs of a node are lined up with each other, even when they're different endpoints
+
+graph G [[ main ]]
+{
+    output stream int out;
+
+    node s1 = SquareWave (20),
+         d1 = DelayProcessor (10),
+         sum = SumOfTwo,
+         check = ExpectAbs (10, 80, 2);
+
+    connection
+    {
+        s1 -> sum.in1;
+        s1 -> d1 -> sum.in2;
+        sum -> check -> out;
+    }
+}
+
+processor SumOfTwo
+{
+    input stream int in1, in2;
+    output stream int out;
+    void main() { loop { out <- in1 + in2; advance(); } }
+}
+
+## testProcessor()
+// A graph's outputs are lined up with the graph's latency
+
+graph G [[ main ]]
+{
+    output stream int out;
+
+    node s1 = SquareWave (20),
+         two = TwoOutputs,
+         check = ExpectAbs (0, 90, 0);
+
+    connection
+    {
+        s1 -> two;
+        two.out1 - two.out2 -> check -> out;
+    }
+}
+
+graph TwoOutputs
+{
+    input stream int in;
+    output stream int out1, out2;
+
+    node d1 = DelayProcessor (10);
+
+    connection
+    {
+        in -> out1;
+        in -> d1 -> out2;
+    }
+}
+
+## testProcessor()
+// A connection with several dests or several sources is split when they need different delays
+
+graph G [[ main ]]
+{
+    output stream int out;
+
+    node s1 = SquareWave (20),
+         d1 = DelayProcessor (10),
+         d2 = DelayProcessor (15),
+         check = ExpectAbs (15, 75, 4);
+
+    connection
+    {
+        s1 -> d1, check;
+        s1, d1 -> check;
+        s1 -> d2 -> check -> out;
+    }
+}
+
+## testProcessor()
+// Elements of a node array are compensated like separate nodes
+
+graph G [[ main ]]
+{
+    output stream int out;
+
+    node s1 = SquareWave (20),
+         d = DelayProcessor (10)[2],
+         check = ExpectAbs (10, 80, 3);
+
+    connection
+    {
+        s1 -> d[0].in;
+        s1 -> d[1].in;
+        d[0].out -> check;
+        d[1].out -> check;
+        s1 -> check -> out;
+    }
+}
+
+## testProcessor()
+// A whole node array is compensated like a single node
+
+graph G [[ main ]]
+{
+    output stream int out;
+
+    node s1 = SquareWave (20),
+         d = DelayProcessor (10)[2],
+         check = ExpectAbs (10, 80, 3);
+
+    connection
+    {
+        s1 -> d.in;
+        d.out -> check;
+        s1 -> check -> out;
+    }
+}
+
+## testProcessor()
+// An expression is delayed as a whole
+
+graph G [[ main ]]
+{
+    output stream int out;
+
+    node s1 = SquareWave (20),
+         d1 = DelayProcessor (10),
+         check = ExpectAbs (10, 80, 3);
+
+    connection
+    {
+        s1.out * 2 -> check;
+        s1 -> d1 -> check -> out;
+    }
+}
+
+## testProcessor()
+// Only the connections that are used are compensated
+
+graph G [[ main ]]
+{
+    output stream int out;
+
+    node s1 = SquareWave (20),
+         d1 = DelayProcessor (10),
+         d2 = DelayProcessor (30),
+         check = ExpectAbs (10, 80, 2);
+
+    connection
+    {
+        s1 -> check -> out;
+
+        if (true)
+        {
+            s1 -> d1 -> check;
+        }
+        else
+        {
+            s1 -> d2 -> check;
+        }
+    }
+}
+
+## testProcessor()
+// An explicit delay is neither counted nor compensated
+
+graph G [[ main ]]
+{
+    output stream int out;
+
+    node s1 = ImpulseAtStart,
+         d1 = DelayProcessor (10),
+         check = ExpectImpulses (5, 10);
+
+    connection
+    {
+        s1 -> [5] -> check;
+        s1 -> d1 -> check -> out;
+    }
+}
+
+processor ImpulseAtStart
+{
+    output stream int out;
+    void main() { out <- 1; loop advance(); }
+}
+
+processor ExpectImpulses (int first, int second)
+{
+    input stream int in;
+    output stream int out;
+
+    void main()
+    {
+        for (int frame = 0; frame < 30; ++frame)
+        {
+            let expected = (frame == first || frame == second) ? 1 : 0;
+            out <- in == expected ? 1 : 0;
+            advance();
+        }
+
+        loop { out <- -1; advance(); }
+    }
+}
+
+## testProcessor()
+// Events aren't delayed
+
+graph G [[ main ]]
+{
+    output stream int out;
+
+    node s1 = SquareWave (20),
+         d1 = DelayProcessor (10),
+         check = ExpectEventAtStart;
+
+    connection
+    {
+        s1 -> d1 -> check.in;
+        EventAtStart -> check.trigger;
+        check -> out;
+    }
+}
+
+processor EventAtStart
+{
+    output event int out;
+    void main() { out <- 1; loop advance(); }
+}
+
+processor ExpectEventAtStart
+{
+    input stream int in;
+    input event int trigger;
+    output stream int out;
+
+    int frame, eventFrame = -1;
+
+    event trigger (int n)   { eventFrame = frame; }
+
+    void main()
+    {
+        loop (20) { out <- eventFrame == 0 ? 1 : 0; ++frame; advance(); }
+        loop { out <- -1; advance(); }
     }
 }
 

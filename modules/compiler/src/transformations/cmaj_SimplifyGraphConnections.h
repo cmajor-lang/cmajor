@@ -161,9 +161,11 @@ inline void simplifyGraphConnections (AST::Program& program, bool replaceDelays 
 
             connection1.sources.shallowCopy (connection.sources);
             connection1.dests.addReference (AST::createReference (graph.context, graphNode));
+            connection1.interpolation = connection.interpolation.get();
 
             connection2.sources.addReference (AST::createReference (graph.context, graphNode));
             connection2.dests.shallowCopy (connection.dests);
+            connection2.interpolation = connection.interpolation.get();
 
             connectionList.addReference (connection1);
             connectionList.addReference (connection2);
@@ -335,10 +337,15 @@ inline void simplifyGraphConnections (AST::Program& program, bool replaceDelays 
 
         const AST::EndpointDeclaration& getSourceEndpointDeclaration (AST::Property& source)
         {
-            if (auto conn = AST::castToSkippingReferences<AST::Connection> (source))
+            return getEndpointDeclaration (source, true);
+        }
+
+        const AST::EndpointDeclaration& getEndpointDeclaration (AST::Property& sourceOrDest, bool isSource)
+        {
+            if (auto conn = AST::castToSkippingReferences<AST::Connection> (sourceOrDest))
                 return getSourceEndpointDeclaration (*conn);
 
-            if (auto element = AST::castToSkippingReferences<AST::GetElement> (source))
+            if (auto element = AST::castToSkippingReferences<AST::GetElement> (sourceOrDest))
             {
                 if (auto value = AST::castToSkippingReferences <AST::ValueBase> (element->parent))
                 {
@@ -346,19 +353,19 @@ inline void simplifyGraphConnections (AST::Program& program, bool replaceDelays 
 
                     CMAJ_ASSERT (endpoints.size() == 1);
 
-                    return *endpoints[0]->getEndpoint (true);
+                    return *endpoints[0]->getEndpoint (isSource);
                 }
 
-                return *AST::castToSkippingReferences<AST::EndpointInstance> (element->parent)->getEndpoint (true);
+                return *AST::castToSkippingReferences<AST::EndpointInstance> (element->parent)->getEndpoint (isSource);
             }
 
-            if (auto value = AST::castToSkippingReferences<AST::ValueBase> (source))
+            if (auto value = AST::castToSkippingReferences<AST::ValueBase> (sourceOrDest))
             {
                 auto endpointInstances = GraphConnectivityModel::getUsedEndpointInstances (*value);
-                return *endpointInstances[0]->getEndpoint (true);
+                return *endpointInstances[0]->getEndpoint (isSource);
             }
 
-            return *AST::castToSkippingReferences<AST::EndpointInstance> (source)->getEndpoint (true);
+            return *AST::castToSkippingReferences<AST::EndpointInstance> (sourceOrDest)->getEndpoint (isSource);
         }
 
         AST::ObjectRefVector<const AST::TypeBase> getConnectionDataTypes (AST::Connection& connection)
@@ -383,7 +390,7 @@ inline void simplifyGraphConnections (AST::Program& program, bool replaceDelays 
 
             for (auto& dest : connection.dests)
             {
-                auto& endpointDeclaration = getSourceEndpointDeclaration (dest);
+                auto& endpointDeclaration = getEndpointDeclaration (dest, false);
                 auto dataTypes = endpointDeclaration.dataTypes.getAsListProperty()->getAsObjectTypeList<AST::TypeBase>();
                 addUnique (destTypes, dataTypes);
             }

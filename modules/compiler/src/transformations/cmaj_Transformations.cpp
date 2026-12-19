@@ -41,6 +41,7 @@
 #include "cmaj_TransformGraph.h"
 #include "cmaj_HoistedEndpointConnector.h"
 #include "cmaj_SimplifyGraphConnections.h"
+#include "cmaj_CompensateLatency.h"
 #include "cmaj_ConvertComplexTypes.h"
 #include "cmaj_RemoveGenericObjects.h"
 #include "cmaj_ReplaceProcessorProperties.h"
@@ -140,6 +141,13 @@ void prepareForCodeGen (AST::Program& program,
     }
 
     runFullResolutionAndChecks (program, buildSettings.getMaxStackSize(), allowTopLevelSlices, allowExternalFunctions);
+    simplifyGraphConnections (program, false);
+    compensateLatency (program, useDynamicSampleRate);
+
+    // The code that calculates delay lengths at runtime reads processor.frequency
+    if (useDynamicSampleRate)
+        replaceProcessorProperties (program, buildSettings.getMaxFrequency(), buildSettings.getFrequency(), useDynamicSampleRate);
+
     simplifyGraphConnections (program);
     runResolutionPasses (program, allowTopLevelSlices);
 
@@ -170,8 +178,11 @@ void prepareForGraphGen (AST::Program& program,
                          bool keepDelayedConnections)
 {
     cloneGraphNodes (program);
+    prepareFixedFrequencyNodes (program, frequency, frequency, false);
     replaceProcessorProperties (program, frequency, frequency, false);
     runFullResolutionAndChecks (program, stackSizeLimit, true, true);
+    simplifyGraphConnections (program, false);
+    compensateLatency (program, false);
     simplifyGraphConnections (program, ! keepDelayedConnections);
     runResolutionPasses (program, true);
 }

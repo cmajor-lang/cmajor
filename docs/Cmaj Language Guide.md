@@ -1749,7 +1749,13 @@ processor P
 
 #### Automatic Delay Compensation
 
-When a graph contains any nodes with non-zero latency, the system will automatically insert other delays into the signal-chain to compensate for differences in latency across the graph, so that all the events and streams remain in-sync. In DAWs, this is often referred to as PDC or Plugin Delay Compensation.
+When a graph contains any nodes with non-zero latency, the system will automatically insert other delays into the signal-chain to compensate for differences in latency across the graph, so that the streams remain in sync. In DAWs, this is often referred to as PDC or Plugin Delay Compensation.
+
+Within each graph, the streams arriving at a node's inputs are delayed to line up with the latest of them, and all the streams arriving at the graph's outputs are delayed to line up with the graph's latency. A node's latency includes that of any graph it contains, and the resampling latency of a node with a fixed frequency. Latencies that aren't a whole number of frames are rounded to the nearest frame.
+
+Only stream connections are delayed: events and values arrive as soon as they're sent. A connection with an explicit delay (e.g. `a -> [10] -> b`) is left as it is, and isn't counted when working out the delays that other connections need.
+
+When the sample rate is only known at runtime (for example in generated C++ or JavaScript code), the delays that depend on a fixed-frequency node's resampling latency are calculated when the processor is initialised, using the real sample rate.
 
 #### Writing to the Console Output
 
