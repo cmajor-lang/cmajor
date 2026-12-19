@@ -1,0 +1,317 @@
+//
+//     ,ad888ba,                              88
+//    d8"'    "8b
+//   d8            88,dba,,adba,   ,aPP8A.A8  88     (C)2026 Cmajor Software Ltd
+//   Y8,           88    88    88  88     88  88
+//    Y8a.   .a8P  88    88    88  88,   ,88  88     https://cmajor.dev
+//     '"Y888Y"'   88    88    88  '"8bbP"Y8  88
+//                                           ,88
+//                                        888P"
+//
+//  This code may be used under either a GPLv3 or commercial
+//  license: see LICENSE.md for more details.
+
+/*
+    Test helpers for ModelledAmp.cmajtest
+*/
+
+namespace tests
+{
+    //==============================================================================
+    // Spring reverb tests
+
+    /// Plays white noise for the first inputSeconds, and sets the reverb amount to
+    /// amount0 at the start (unless it's negative, which leaves it at its initial
+    /// value), then to amount1 and amount2 at time1 and time2.
+    processor ReverbDriver (float amount0, float time1, float amount1, float time2, float amount2, float inputSeconds)
+    {
+        output stream float<1> audio;
+        output event float amount;
+
+        void main()
+        {
+            std::random::RNG rng;
+            rng.seed (12345);
+
+            if (amount0 >= 0)
+                amount <- amount0;
+
+            let frame1 = int64 (time1 * processor.frequency);
+            let frame2 = int64 (time2 * processor.frequency);
+            let inputFrames = int64 (inputSeconds * processor.frequency);
+
+            for (int64 frame = 0;; ++frame)
+            {
+                if (frame == frame1)  amount <- amount1;
+                if (frame == frame2)  amount <- amount2;
+
+                if (frame < inputFrames)
+                    audio <- 0.3f * rng.getBipolar();
+
+                advance();
+            }
+        }
+    }
+
+    /// Checks that the signal is audible between loudStart and loudEnd (if loudEnd is
+    /// after loudStart), and exactly zero between silentStart and silentEnd, then
+    /// finishes at whichever end is later.
+    processor ReverbChecker (float loudStart, float loudEnd, float silentStart, float silentEnd)
+    {
+        input stream float<1> in;
+        output event int out;
+
+        void main()
+        {
+            let loudStartFrame   = int64 (loudStart * processor.frequency);
+            let loudEndFrame     = int64 (loudEnd * processor.frequency);
+            let silentStartFrame = int64 (silentStart * processor.frequency);
+            let silentEndFrame   = int64 (silentEnd * processor.frequency);
+            let endFrame = max (loudEndFrame, silentEndFrame);
+
+            float64 sumOfSquares;
+            float peak;
+            int64 numNonZero;
+
+            for (int64 frame = 0; frame < endFrame; ++frame)
+            {
+                let s = in[0];
+                peak = max (peak, abs (s));
+
+                if (frame >= loudStartFrame && frame < loudEndFrame)
+                    sumOfSquares += s * s;
+
+                if (frame >= silentStartFrame && frame < silentEndFrame && s != 0)
+                    ++numNonZero;
+
+                advance();
+            }
+
+            if (loudEndFrame > loudStartFrame)
+            {
+                let rmsDb = std::levels::gainTodB (sqrt (sumOfSquares / float64 (max (1i64, loudEndFrame - loudStartFrame))));
+                console <- "loud section: " <- rmsDb <- " dB RMS, peak " <- peak <- "\n";
+                out <- (rmsDb > -50.0 && peak < 1.0f ? 1 : 0);
+            }
+
+            if (silentEndFrame > silentStartFrame)
+            {
+                console <- "silent section: " <- numNonZero <- " non-zero frames\n";
+                out <- (numNonZero == 0 ? 1 : 0);
+            }
+
+            out <- -1;
+            advance();
+        }
+    }
+
+    graph ReverbTest (float amount0, float time1, float amount1, float time2, float amount2, float inputSeconds,
+                      float loudStart, float loudEnd, float silentStart, float silentEnd)
+    {
+        output event int out;
+
+        node driver  = ReverbDriver (amount0, time1, amount1, time2, amount2, inputSeconds);
+        node reverb  = SpringReverb;
+        node checker = ReverbChecker (loudStart, loudEnd, silentStart, silentEnd);
+
+        connection
+        {
+            driver.audio  -> reverb.in;
+            driver.amount -> reverb.amount;
+            reverb.out    -> checker.in;
+            checker.out   -> out;
+        }
+    }
+
+    //==============================================================================
+    // Tone stack tests
+
+    /// Plays a -20dB sine and sets the tone controls
+    processor ToneDriver (float sineFrequency, float bassValue, float middleValue, float trebleValue)
+    {
+        output stream float<1> audio;
+        output event float bass, middle, treble;
+
+        void main()
+        {
+            bass <- bassValue;
+            middle <- middleValue;
+            treble <- trebleValue;
+
+            let amplitude = std::levels::dBtoGain (-20.0f);
+            float64 phase;
+
+            loop
+            {
+                audio <- float (amplitude * sin (phase));
+                phase = addModulo2Pi (phase, twoPi * sineFrequency / processor.frequency);
+                advance();
+            }
+        }
+    }
+
+    /// Waits half a second for the smoothing and filters to settle, then checks the
+    /// output's peak level over a quarter of a second
+    processor LevelChecker (float expectedDb, float tolerance)
+    {
+        input stream float<1> in;
+        output event int out;
+
+        void main()
+        {
+            loop (int (processor.frequency * 0.5))
+                advance();
+
+            float peak;
+
+            loop (int (processor.frequency * 0.25))
+            {
+                peak = max (peak, abs (in[0]));
+                advance();
+            }
+
+            let levelDb = std::levels::gainTodB (peak);
+            console <- "expected " <- expectedDb <- " dB, got " <- levelDb <- " dB\n";
+
+            out <- (abs (levelDb - expectedDb) <= tolerance ? 1 : 0);
+            out <- -1;
+            advance();
+        }
+    }
+
+    graph ToneTest (float sineFrequency, float bass, float middle, float treble, float expectedGainDb, float tolerance)
+    {
+        output event int out;
+
+        node driver  = ToneDriver (sineFrequency, bass, middle, treble);
+        node tone    = ToneStack;
+        node checker = LevelChecker (-20.0f + expectedGainDb, tolerance);
+
+        connection
+        {
+            driver.audio  -> tone.in;
+            driver.bass   -> tone.bass;
+            driver.middle -> tone.middle;
+            driver.treble -> tone.treble;
+            tone.out      -> checker.in;
+            checker.out   -> out;
+        }
+    }
+
+    //==============================================================================
+    // Bypass tests
+
+    /// Plays a -20dB sine as the input and a -6dB sine an octave up as the processed
+    /// signal, and sets the bypass switch
+    processor BypassDriver (bool bypassed)
+    {
+        output stream float<1> dry, processed;
+        output event bool bypass;
+
+        void main()
+        {
+            bypass <- bypassed;
+
+            let dryGain = std::levels::dBtoGain (-20.0f);
+            let processedGain = std::levels::dBtoGain (-6.0f);
+            float64 phase;
+
+            loop
+            {
+                dry <- float (dryGain * sin (phase));
+                processed <- float (processedGain * sin (2.0 * phase));
+                phase = addModulo2Pi (phase, twoPi * 440.0 / processor.frequency);
+                advance();
+            }
+        }
+    }
+
+    graph BypassTest (bool bypassed, float expectedDb)
+    {
+        output event int out;
+
+        node driver  = BypassDriver (bypassed);
+        node bypass  = Bypass;
+        node checker = LevelChecker (expectedDb, 0.01f);
+
+        connection
+        {
+            driver.dry       -> bypass.in;
+            driver.processed -> bypass.processed;
+            driver.bypass    -> bypass.bypass;
+            bypass.out       -> checker.in;
+            checker.out      -> out;
+        }
+    }
+
+    //==============================================================================
+    // Whole amp tests
+
+    /// Plays a -12dB sine into the amp with the reverb turned up
+    processor AmpDriver
+    {
+        output stream float<1> audio;
+        output event float reverb;
+
+        void main()
+        {
+            reverb <- 5.0f;
+
+            let amplitude = std::levels::dBtoGain (-12.0f);
+            float64 phase;
+
+            loop
+            {
+                audio <- float (amplitude * sin (phase));
+                phase = addModulo2Pi (phase, twoPi * 110.0 / processor.frequency);
+                advance();
+            }
+        }
+    }
+
+    /// Checks that the amp's output is at a sensible level (about -14dB RMS)
+    processor AmpChecker
+    {
+        input stream float<1> in;
+        output event int out;
+
+        void main()
+        {
+            loop (int (processor.frequency * 0.25))
+                advance();
+
+            float64 sumOfSquares;
+            let numFrames = int (processor.frequency * 0.25);
+
+            loop (numFrames)
+            {
+                sumOfSquares += in[0] * in[0];
+                advance();
+            }
+
+            let rmsDb = std::levels::gainTodB (sqrt (sumOfSquares / numFrames));
+            console <- "amp output: " <- rmsDb <- " dB RMS\n";
+
+            out <- (rmsDb > -25.0 && rmsDb < -5.0 ? 1 : 0);
+            out <- -1;
+            advance();
+        }
+    }
+
+    graph AmpTest
+    {
+        output event int out;
+
+        node driver  = AmpDriver;
+        node amp     = ModelledAmp;
+        node checker = AmpChecker;
+
+        connection
+        {
+            driver.audio  -> amp.in;
+            driver.reverb -> amp.reverb;
+            amp.out       -> checker.in;
+            checker.out   -> out;
+        }
+    }
+}

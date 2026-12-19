@@ -1593,7 +1593,7 @@ function updateBuildSettings (engine, defaultFrequency, defaultBlockSize, ignore
         if (options.sessionID !== undefined)          buildSettings.sessionID = options.sessionID;
         if (options.optimisationLevel !== undefined)  buildSettings.optimisationLevel = options.optimisationLevel;
         if (options.mainProcessor !== undefined)      buildSettings.mainProcessor = options.mainProcessor;
-        if (options.maxBlockSize !== undefined)       buildSettings.mainProcessor = options.maxBlockSize;
+        if (options.maxBlockSize !== undefined)       buildSettings.maxBlockSize = options.maxBlockSize;
     }
 
     engine.setBuildSettings (buildSettings);

@@ -1,0 +1,277 @@
+//
+//     ,ad888ba,                              88
+//    d8"'    "8b
+//   d8            88,dba,,adba,   ,aPP8A.A8  88     (C)2026 Cmajor Software Ltd
+//   Y8,           88    88    88  88     88  88
+//    Y8a.   .a8P  88    88    88  88,   ,88  88     https://cmajor.dev
+//     '"Y888Y"'   88    88    88  '"8bbP"Y8  88
+//                                           ,88
+//                                        888P"
+//
+//  This code may be used under either a GPLv3 or commercial
+//  license: see LICENSE.md for more details.
+
+/// A two-spring reverb tank, emitting only the wet signal. The amount input
+/// (0 to 10) sets the level of the reverb return. At 0, once the return has
+/// faded out, the springs stop running and are cleared, so they start empty
+/// when the amount is turned up again.
+graph SpringReverb
+{
+    input stream float<1> in;
+    output stream float<1> out;
+
+    input event float amount  [[ name: "Reverb", min: 0, max: 10, init: 0, step: 0.1 ]];
+
+    node
+    {
+        springs      = Springs;
+        springReturn = SpringReturn;
+    }
+
+    connection
+    {
+        in -> springs.in;
+        springs.out -> springReturn.in;
+        springReturn.out -> out;
+        amount -> springs.amount, springReturn.amount;
+    }
+}
+
+/// The springs, using the parametric model of Välimäki, Parker and Abel
+/// ("Parametric Spring Reverberation Effect", JAES 2010): each is a feedback loop
+/// around a cascade of stretched allpass filters, which makes the dispersive chirps
+/// below its transition frequency, plus a delay line with echo and ripple taps.
+/// The springs are processed together, one per vector lane.
+/// When the amount drops to 0, they keep running while SpringReturn fades out,
+/// then stop and clear their state until the amount is raised again.
+processor Springs
+{
+    input stream float<1> in;
+    output stream float out;
+
+    input event float amount;
+
+    event amount (float v)
+    {
+        if (v > 0)
+        {
+            isRunning = true;
+            framesUntilStop = 0;
+        }
+        else if (isRunning)
+        {
+            framesUntilStop = fadeOutFrames;
+        }
+    }
+
+    // This must match SpringReturn's smoothing time.
+    let fadeOutFrames = max (1, int32 (0.05 / processor.period));
+
+    bool isRunning;
+    int32 framesUntilStop;
+
+    let numSprings = 2;
+    using Lanes = float<numSprings>;
+
+    // The first spring must have the highest transition frequency.
+    let transitTimes          = float64<numSprings> (0.035, 0.042);
+    let transitionFrequencies = float64<numSprings> (4300.0, 3800.0);
+    let dispersions           = float64<numSprings> (0.75, 0.70);
+
+    let numAllpasses = 100;
+
+    // These sizes must be fixed, so they allow for sample rates up to about 390kHz.
+    let historySize  = 64;
+    let delaySize    = 16384;
+
+    let feedback     = 0.8f;
+    let echoGain     = 0.1f;
+    let rippleGain   = 0.1f;
+
+    // Each allpass is (a1 + z^-K) / (1 + a1 z^-K). The springs share the integer
+    // part of K, K1, and the rest is made by a first-order Thiran allpass with
+    // coefficient a2.
+    let K  = processor.frequency / (2.0 * transitionFrequencies);
+    let K1 = min (int32 (K[0] + 0.5) - 1, historySize - 2);
+    let d  = K - K1;
+    let a1 = Lanes (dispersions);
+    let a2 = Lanes ((1.0 - d) / (1.0 + d));
+    let a1a2 = a1 * a2;
+
+    let loopDelay   = Lanes (transitTimes * processor.frequency - K * numAllpasses * (1.0 - dispersions) / (1.0 + dispersions));
+    let echoDelay   = Lanes (int32<numSprings> (loopDelay / 5 + 0.5f));
+    let rippleDelay = Lanes (int32<numSprings> (K + 0.5));
+    let firstTap    = loopDelay - echoDelay - rippleDelay;
+
+    let modulationDepth = float (0.00018 * processor.frequency);
+    let modulationCoeff = float (exp (-twoPi * 500.0 / processor.frequency));
+    let dcBlockerCoeff  = float (1.0 - twoPi * 30.0 / processor.frequency);
+
+    Lanes[historySize] inputHistory;
+    Lanes[numAllpasses, historySize] outputHistory;
+    wrap<historySize> historyPos;
+
+    Lanes[delaySize] delayLine;
+    wrap<delaySize> delayPos;
+
+    Lanes dcBlockerIn, dcBlockerOut, modulation;
+    std::random::RNG rng;
+
+    void init()
+    {
+        rng.seed (12345 + processor.id);
+    }
+
+    Lanes processAllpasses (Lanes cascadeIn)
+    {
+        let p0  = historyPos;
+        let p1  = wrap<historySize> (int (historyPos) + historySize - 1);
+        let pK  = wrap<historySize> (int (historyPos) + historySize - K1);
+        let pK1 = wrap<historySize> (int (historyPos) + historySize - K1 - 1);
+
+        var x = cascadeIn;
+        var x1 = inputHistory[p1];
+        var xK = inputHistory[pK];
+        var xK1 = inputHistory[pK1];
+        inputHistory[p0] = cascadeIn;
+
+        for (wrap<numAllpasses> i)
+        {
+            let y1 = outputHistory[i, p1];
+            let yK = outputHistory[i, pK];
+            let yK1 = outputHistory[i, pK1];
+
+            let y = a1 * (x - yK1) + a2 * (xK - y1) + a1a2 * (x1 - yK) + xK1;
+            outputHistory[i, p0] = y;
+
+            x = y;
+            x1 = y1;
+            xK = yK;
+            xK1 = yK1;
+        }
+
+        historyPos++;
+        return x;
+    }
+
+    Lanes readDelay (Lanes delay)
+    {
+        Lanes result;
+
+        for (wrap<numSprings> s)
+        {
+            let readPos = float (int (delayPos) + delaySize) - delay[s];
+            let index = int (readPos);
+            let a = delayLine.at (index)[s];
+            let b = delayLine.at (index + 1)[s];
+            result[s] = a + (readPos - float (index)) * (b - a);
+        }
+
+        return result;
+    }
+
+    void clear()
+    {
+        inputHistory = ();
+        outputHistory = ();
+        delayLine = ();
+        dcBlockerIn = ();
+        dcBlockerOut = ();
+        modulation = ();
+    }
+
+    void main()
+    {
+        loop
+        {
+            if (! isRunning)
+            {
+                advance();
+                continue;
+            }
+
+            Lanes noise;
+
+            for (wrap<numSprings> s)
+                noise[s] = rng.getBipolar();
+
+            modulation = modulationCoeff * modulation + (1.0f - modulationCoeff) * noise;
+            let tap = firstTap + modulationDepth * modulation;
+
+            let echoes = echoGain * rippleGain * readDelay (tap)
+                          + echoGain * readDelay (tap + rippleDelay)
+                          + rippleGain * readDelay (tap + echoDelay)
+                          + readDelay (tap + echoDelay + rippleDelay);
+
+            let loopIn = in[0] + feedback * echoes;
+            dcBlockerOut = loopIn - dcBlockerIn + dcBlockerCoeff * dcBlockerOut;
+            dcBlockerIn = loopIn;
+
+            delayLine[delayPos] = processAllpasses (dcBlockerOut);
+            ++delayPos;
+
+            out <- sum (echoes);
+
+            if (framesUntilStop > 0)
+            {
+                --framesUntilStop;
+
+                if (framesUntilStop == 0)
+                {
+                    isRunning = false;
+                    clear();
+                }
+            }
+
+            advance();
+        }
+    }
+}
+
+/// Mixes the springs, gives them the band-limited response of a tank's transducers,
+/// and applies the return level. While the level is held at 0, the filters
+/// are skipped and reset.
+processor SpringReturn
+{
+    input stream float in;
+    output stream float<1> out;
+
+    input event float amount;
+
+    event amount (float v)   { level.setTarget (maxLevel * (v / 10) * (v / 10), smoothingSteps); }
+
+    let maxLevel = 0.4f;
+    let smoothingSteps = max (1, int32 (0.05 / processor.period));
+
+    var highPass = std::filters::simper::create (std::filters::simper::Mode::highPass, processor.frequency, 150.0, 0.707, 0);
+    var lowPass  = std::filters::butterworth (10)::create (std::filters::butterworth::Mode::lowPass, processor.frequency, 4750.0);
+    std::smoothing::SmoothedValue level;
+
+    bool isSilent()
+    {
+        return level.remainingSteps == 0 && level.target == 0;
+    }
+
+    void main()
+    {
+        loop
+        {
+            if (isSilent())
+            {
+                reset();
+
+                while (isSilent())
+                    advance();
+            }
+
+            out <- level.getNext() * lowPass.process (highPass.process (in));
+            advance();
+        }
+    }
+
+    void reset()
+    {
+        highPass.reset();
+        lowPass.reset();
+    }
+}

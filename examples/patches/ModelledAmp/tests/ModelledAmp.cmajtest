@@ -1,0 +1,138 @@
+//
+//     ,ad888ba,                              88
+//    d8"'    "8b
+//   d8            88,dba,,adba,   ,aPP8A.A8  88     (C)2026 Cmajor Software Ltd
+//   Y8,           88    88    88  88     88  88
+//    Y8a.   .a8P  88    88    88  88,   ,88  88     https://cmajor.dev
+//     '"Y888Y"'   88    88    88  '"8bbP"Y8  88
+//                                           ,88
+//                                        888P"
+//
+//  This code may be used under either a GPLv3 or commercial
+//  license: see LICENSE.md for more details.
+
+//
+// Tests for the ModelledAmp patch.
+//
+// The reverb tests play a burst of noise into the SpringReverb, change its amount
+// at given times, and check that its output is audible or exactly silent in given
+// sections. The tone stack tests play a sine through the ToneStack and check its
+// gain, and the bypass tests check the Bypass crossfader's output. The last test
+// runs the whole amp, including the NAM model, at a rate other than the model's.
+//
+// ReverbTest arguments: amount at the start (negative to leave it at its initial value),
+//                       time1, amount1, time2, amount2, seconds of noise input,
+//                       loud section start and end, silent section start and end
+//
+// ToneTest arguments: sineFrequency, bass, middle, treble, expectedGainDb, tolerance
+//
+// Run with: cmaj test ModelledAmp.cmajtest
+//
+
+// Like the built-in testProcessor(), but keeps rendering until the processor emits -1,
+// and builds the graph called Test, because model.cmajor's Model graph is already
+// marked as the main processor.
+function testLongProcessor (options)
+{
+    let testSection = getCurrentTestSection();
+    let engine = buildEngineWithLoadedProgram (testSection, { mainProcessor: "Test", ...options }, {});
+
+    if (isError (engine))
+        return testSection.reportFail (engine);
+
+    let resultHandle = engine.getEndpointHandle (engine.getOutputEndpoints()[0].endpointID);
+    let error = engine.link();
+
+    if (isError (error))
+        return testSection.reportFail (error);
+
+    let performer = engine.createPerformer();
+    let blockSize = 512;
+    let successes = 0, fails = 0;
+    performer.setBlockSize (blockSize);
+
+    for (let block = 0; block < 1000; ++block)
+    {
+        error = performer.advance();
+
+        if (isError (error))
+            return testSection.reportFail (error);
+
+        for (const e of performer.getOutputEvents (resultHandle))
+        {
+            if (e.event < 0)
+                return (successes > 0 && fails == 0) ? testSection.reportSuccess()
+                                                     : testSection.reportFail ("Processor test failed");
+
+            if (e.event > 0) ++successes; else ++fails;
+        }
+    }
+
+    testSection.reportFail ("Timed out waiting for the test to finish");
+}
+
+## global ("../nam.cmajor", "../model.cmajor", "../SpringReverb.cmajor", "../ModelledAmp.cmajor", "TestHarness.cmajor")
+
+## testLongProcessor()
+// At its initial amount of 0 the reverb is silent
+graph Test { output event int out;  node t = tests::ReverbTest (-1.0f, 10.0f, 0.0f, 10.0f, 0.0f, 0.5f, 0.0f, 0.0f, 0.0f, 0.5f);  connection t -> out; }
+
+## testLongProcessor()
+// Turned up, it rings on after the input stops
+graph Test { output event int out;  node t = tests::ReverbTest (10.0f, 10.0f, 10.0f, 10.0f, 10.0f, 0.1f, 0.15f, 0.3f, 0.0f, 0.0f);  connection t -> out; }
+
+## testLongProcessor()
+// Turned up from 0 while there's input, it starts
+graph Test { output event int out;  node t = tests::ReverbTest (0.0f, 0.1f, 10.0f, 10.0f, 10.0f, 0.3f, 0.2f, 0.4f, 0.0f, 0.1f);  connection t -> out; }
+
+## testLongProcessor()
+// Turned down to 0, it fades out over 50ms, then is exactly silent
+graph Test { output event int out;  node t = tests::ReverbTest (10.0f, 0.2f, 0.0f, 10.0f, 10.0f, 1.0f, 0.2f, 0.24f, 0.26f, 0.5f);  connection t -> out; }
+
+## testLongProcessor()
+// Turned down to 0 and back up, the old tail is gone: the springs start empty
+graph Test { output event int out;  node t = tests::ReverbTest (10.0f, 0.2f, 0.0f, 0.3f, 10.0f, 0.1f, 0.15f, 0.2f, 0.26f, 0.6f);  connection t -> out; }
+
+## testLongProcessor ({ frequency: 96000 })
+// The reverb works at other sample rates
+graph Test { output event int out;  node t = tests::ReverbTest (10.0f, 10.0f, 10.0f, 10.0f, 10.0f, 0.1f, 0.15f, 0.3f, 0.0f, 0.0f);  connection t -> out; }
+
+## testLongProcessor()
+// With every knob at 5 the tone stack is flat
+graph Test { output event int out;  node t = tests::ToneTest (1000.0f, 5.0f, 5.0f, 5.0f, 0.0f, 0.01f);  connection t -> out; }
+
+## testLongProcessor()
+// Bass at 10 boosts the low end by up to 20dB
+graph Test { output event int out;  node t = tests::ToneTest (30.0f, 10.0f, 5.0f, 5.0f, 20.0f, 0.1f);  connection t -> out; }
+
+## testLongProcessor()
+// Bass at 0 cuts the low end by up to 20dB
+graph Test { output event int out;  node t = tests::ToneTest (30.0f, 0.0f, 5.0f, 5.0f, -20.0f, 0.1f);  connection t -> out; }
+
+## testLongProcessor()
+// Middle at 10 boosts 425Hz by 15dB
+graph Test { output event int out;  node t = tests::ToneTest (425.0f, 5.0f, 10.0f, 5.0f, 15.0f, 0.1f);  connection t -> out; }
+
+## testLongProcessor()
+// Middle at 0 cuts 425Hz by 15dB
+graph Test { output event int out;  node t = tests::ToneTest (425.0f, 5.0f, 0.0f, 5.0f, -15.0f, 0.1f);  connection t -> out; }
+
+## testLongProcessor()
+// Treble at 10 boosts the top end by up to 10dB
+graph Test { output event int out;  node t = tests::ToneTest (15000.0f, 5.0f, 5.0f, 10.0f, 10.0f, 0.1f);  connection t -> out; }
+
+## testLongProcessor()
+// Treble at 0 cuts the top end by up to 10dB
+graph Test { output event int out;  node t = tests::ToneTest (15000.0f, 5.0f, 5.0f, 0.0f, -10.0f, 0.1f);  connection t -> out; }
+
+## testLongProcessor()
+// Not bypassed, the processed signal comes out
+graph Test { output event int out;  node t = tests::BypassTest (false, -6.0f);  connection t -> out; }
+
+## testLongProcessor()
+// Bypassed, the unprocessed input comes out
+graph Test { output event int out;  node t = tests::BypassTest (true, -20.0f);  connection t -> out; }
+
+## testLongProcessor()
+// The whole amp makes a sensible level at 44.1kHz, where the model runs resampled to 48kHz
+graph Test { output event int out;  node t = tests::AmpTest;  connection t.out -> out; }

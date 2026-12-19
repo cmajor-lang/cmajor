@@ -1,0 +1,151 @@
+//
+//     ,ad888ba,                              88
+//    d8"'    "8b
+//   d8            88,dba,,adba,   ,aPP8A.A8  88     (C)2026 Cmajor Software Ltd
+//   Y8,           88    88    88  88     88  88
+//    Y8a.   .a8P  88    88    88  88,   ,88  88     https://cmajor.dev
+//     '"Y888Y"'   88    88    88  '"8bbP"Y8  88
+//                                           ,88
+//                                        888P"
+//
+//  This code may be used under either a GPLv3 or commercial
+//  license: see LICENSE.md for more details.
+
+/// Wraps the NAM capture (the Model graph in model.cmajor) with an input gain
+/// in front of it, and a spring reverb, bass/middle/treble tone stack and master
+/// volume after it. The reverb return is mixed in before the tone stack.
+graph ModelledAmp
+{
+    input stream float<1> in;
+    output stream float<1> out;
+
+    input inputGain.volume   gain     [[ name: "Gain",   min: -20, max: 20, init: 0, step: 0.1, unit: "dB" ]];
+    input toneStack.bass;
+    input toneStack.middle;
+    input toneStack.treble;
+    input springs.amount     reverb;
+    input masterGain.volume  master   [[ name: "Master", min: -40, max: 12, init: 0, step: 0.1, unit: "dB" ]];
+    input bypassSwitch.bypass;
+
+    node
+    {
+        inputGain    = std::levels::SmoothedGainParameter (0.05f);
+        amp          = Model;
+        springs      = SpringReverb;
+        toneStack    = ToneStack;
+        masterGain   = std::levels::SmoothedGainParameter (0.05f);
+        bypassSwitch = Bypass;
+    }
+
+    connection
+    {
+        in * inputGain.gain -> amp.in;
+        amp.out -> toneStack.in, springs.in;
+        springs.out -> toneStack.in;
+        toneStack.out * masterGain.gain -> bypassSwitch.processed;
+        in -> bypassSwitch.in;
+        bypassSwitch.out -> out;
+    }
+}
+
+/// Crossfades between the processed signal and the unprocessed input when the
+/// bypass parameter changes.
+processor Bypass
+{
+    input stream float<1> in, processed;
+    output stream float<1> out;
+
+    input event bool bypass  [[ name: "Bypass", boolean ]];
+
+    event bypass (bool b)   { mix.setTarget (b ? 0.0f : 1.0f, fadeSteps); }
+
+    let fadeSteps = max (1, int32 (0.02 / processor.period));
+
+    std::smoothing::SmoothedValue mix;
+
+    void init()
+    {
+        mix.reset (1.0f);
+    }
+
+    void main()
+    {
+        loop
+        {
+            out <- in + mix.getNext() * (processed - in);
+            advance();
+        }
+    }
+}
+
+/// A three-band tone stack: a low shelf at 150Hz (+/-20dB), a bell at 425Hz (+/-15dB)
+/// and a high shelf at 1.8kHz (+/-10dB), with each knob running from 0 to 10 and
+/// flat at 5.
+processor ToneStack
+{
+    input stream float<1> in;
+    output stream float<1> out;
+
+    input event
+    {
+        float bass    [[ name: "Bass",   min: 0, max: 10, init: 5, step: 0.1 ]];
+        float middle  [[ name: "Middle", min: 0, max: 10, init: 5, step: 0.1 ]];
+        float treble  [[ name: "Treble", min: 0, max: 10, init: 5, step: 0.1 ]];
+    }
+
+    event bass (float v)     { bassGain.setTarget   (4.0f * (v - 5.0f), smoothingSteps); }
+    event middle (float v)   { middleGain.setTarget (3.0f * (v - 5.0f), smoothingSteps); }
+    event treble (float v)   { trebleGain.setTarget (2.0f * (v - 5.0f), smoothingSteps); }
+
+    let updateInterval = 16;
+    let smoothingSteps = max (1, int32 (0.05 / (processor.period * updateInterval)));
+
+    namespace f = std::filters::simper;
+
+    f::Implementation bassFilter, middleFilter, trebleFilter;
+    std::smoothing::SmoothedValue bassGain, middleGain, trebleGain;
+
+    void updateFilters()
+    {
+        let bassDB = bassGain.getNext();
+        let middleDB = middleGain.getNext();
+        let trebleDB = trebleGain.getNext();
+
+        // A cut uses a wider bell than a boost. For a constant-Q bell, the
+        // SVF's damping is scaled by the gain.
+        let middleQ = (middleDB < 0 ? 1.5 : 0.7) * pow (10.0, middleDB / 40.0);
+
+        bassFilter.setFrequency   (processor.frequency, 150.0,  0.707,   bassDB);
+        middleFilter.setFrequency (processor.frequency, 425.0,  middleQ, middleDB);
+        trebleFilter.setFrequency (processor.frequency, 1800.0, 0.707,   trebleDB);
+    }
+
+    void init()
+    {
+        bassFilter.setMode (f::Mode::lowShelf);
+        middleFilter.setMode (f::Mode::bell);
+        trebleFilter.setMode (f::Mode::highShelf);
+        updateFilters();
+    }
+
+    void reset()
+    {
+        bassFilter.reset();
+        middleFilter.reset();
+        trebleFilter.reset();
+    }
+
+    void main()
+    {
+        loop
+        {
+            updateFilters();
+
+            loop (updateInterval)
+            {
+                out <- trebleFilter.process (middleFilter.process (bassFilter.process (in[0])));
+                advance();
+            }
+        }
+    }
+}

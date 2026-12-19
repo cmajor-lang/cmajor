@@ -42,6 +42,8 @@
 
 ## testPatch ("../../../examples/patches/MidiEcho/MidiEcho.cmajorpatch")
 
+## testPatch ("../../../examples/patches/ModelledAmp/ModelledAmp.cmajorpatch")
+
 ## testPatch ("../../../examples/patches/PatchWorker/PatchWorker.cmajorpatch")
 
 ## testPatch ("../../../examples/patches/Piano/Piano.cmajorpatch")

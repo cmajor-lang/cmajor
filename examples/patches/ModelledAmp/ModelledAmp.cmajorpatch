@@ -1,0 +1,21 @@
+{
+    "CmajorVersion":    1,
+    "ID":               "dev.cmajor.examples.modelledamp",
+    "version":          "1.0",
+    "name":             "ModelledAmp",
+    "description":      "A guitar amp head built around NAM's A2 example model, with gain, tone stack, spring reverb and master volume",
+    "category":         "effect",
+    "manufacturer":     "Cmajor Software Ltd",
+    "isInstrument":     false,
+
+    "source":           [ "nam.cmajor", "model.cmajor", "SpringReverb.cmajor", "ModelledAmp.cmajor" ],
+    "mainProcessor":    "ModelledAmp",
+
+    "view":
+    {
+        "src":       "ui/index.js",
+        "width":     900,
+        "height":    340,
+        "resizable": true
+    }
+}
