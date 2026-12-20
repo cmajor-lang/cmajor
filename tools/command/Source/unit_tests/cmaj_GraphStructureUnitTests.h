@@ -531,8 +531,8 @@ processor Typed [[ main ]]
     }
 
     //==============================================================================
-    /// Checks that the graph view's files are embedded (i.e. that create_embedded_files.py has
-    /// been run since they were added), and that the HTML page made from them is complete
+    /// Checks that the graph view's files are embedded, and that the HTML page made from them
+    /// is complete
     static void checkPatchGraphHTML (choc::test::TestProgress& progress)
     {
         CHOC_TEST (PatchGraphHTML);
@@ -621,9 +621,8 @@ processor Typed [[ main ]]
         return choc::text::joinStrings (parts, "/");
     }
 
-    /// Checks that every module and stylesheet the patch panel imports is embedded (i.e. that
-    /// create_embedded_files.py has been run since they were added, and nothing refers to a file
-    /// that has been removed)
+    /// Checks that every module and stylesheet the patch panel imports is embedded, and that
+    /// nothing refers to a file that has been removed
     static void checkPatchPanelAssets (choc::test::TestProgress& progress)
     {
         CHOC_TEST (PatchPanelAssets);

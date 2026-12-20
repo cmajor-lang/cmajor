@@ -9,6 +9,9 @@ if (NOT TARGET choc::choc)
     add_subdirectory (${CMAKE_CURRENT_SOURCE_DIR}/../include/choc choc_build)
 endif()
 
+# The generated headers containing the embedded assets (see cmaj_use_embedded_files)
+include (${CMAKE_CURRENT_SOURCE_DIR}/../tools/scripts/cmaj_embedded_files.cmake)
+
 macro (TRANSFORM_BOOL VARIABLE)
     if (${VARIABLE})
         set (${VARIABLE} 1)
@@ -389,6 +392,8 @@ function (MAKE_CMAJ_LIBRARY)
         PUBLIC
             ${CMAJ_MODULE_DIR}/../include
     )
+
+    cmaj_use_embedded_files (${CMAJ_LIBRARY_NAME} PUBLIC)
 
     # Link against choc library
     target_link_libraries (${CMAJ_LIBRARY_NAME} PUBLIC choc::choc)

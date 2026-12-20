@@ -80,3 +80,5 @@ target_link_libraries(CmajPlugin
         juce::juce_audio_utils
         $<$<AND:$<CXX_COMPILER_ID:GNU>,$<VERSION_LESS:$<CXX_COMPILER_VERSION>,9.0>>:stdc++fs>
 )
+
+cmaj_use_embedded_files (CmajPlugin PRIVATE)

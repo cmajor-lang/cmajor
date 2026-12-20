@@ -26,8 +26,8 @@ For the language itself, read `docs/Cmaj Language Guide.md` and the `standard_li
 
 ## Generated files and versioning
 
-- Embedded assets (JS, public headers, std library) are generated and committed. After changing any of them, run `tools/scripts/create_embedded_files.py` and commit the output.
-- After changing the standard library, first run `cmaj generate --target=module --output=<repo> std_library`, then the script above.
+- The headers embedding assets (JS, HTML, the public include folder) aren't committed. The build generates them into `<build>/cmaj_generated/` with `tools/scripts/create_embedded_files.py` (so the build needs Python 3) whenever their sources change. A target that includes them (anything using `cmajor/helpers/cmaj_Patch.h`) must call `cmaj_use_embedded_files (<target> PRIVATE)`; `MAKE_CMAJ_LIBRARY` libraries already do.
+- After changing the standard library, run `cmaj generate --target=module --output=<repo> std_library` and commit the output.
 - Bump `AST::getBinaryProgramHeader()` (`modules/compiler/src/AST/cmaj_AST_Utilities.h`) when AST class fields change.
 - Bump the `cmajor_getEntryPointsV` symbol for breaking COM API changes. It appears in three places: `include/cmajor/COM/cmaj_Library.h`, `tools/CmajDLL/Source/cmaj_ExportedFunctions.cpp` and `tools/CmajDLL/exports.def`.
 

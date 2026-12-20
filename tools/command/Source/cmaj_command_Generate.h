@@ -21,7 +21,7 @@
 #include "../../../include/cmajor/helpers/cmaj_PatchWorker_QuickJS.h"
 #include "../../../include/cmajor/helpers/cmaj_PatchWorker_WebView.h"
 #include "../../../modules/embedded_assets/cmaj_EmbeddedAssets.h"
-#include "../../../modules/embedded_assets/cmaj_EmbeddedWamAssets.h"
+#include "cmaj_EmbeddedWamAssets.h"
 
 #include "cmaj_command_GenerateHelpers.h"
 #include "cmaj_command_GenerateJavascript.h"

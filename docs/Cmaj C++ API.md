@@ -11,6 +11,12 @@ The two main folders to look at for this are:
 
 (There is also a lower-level COM-based API in `include/cmajor/COM` which you can use if you like, but it's probably better to ignore them and stick to the API wrapper classes that expose the same things as idiomatic C++ classes).
 
+One of the helper headers, `include/cmajor/helpers/cmaj_EmbeddedWebAssets.h`, is generated rather than stored in the repository. It's already included in release packages, and the Cmajor CMake build creates it automatically. If you're using the include folder from a git checkout in some other build system, generate it once (this needs Python 3) with:
+
+```
+tools/scripts/create_embedded_files.py web-assets --output include/cmajor/helpers/cmaj_EmbeddedWebAssets.h
+```
+
 There are some example projects demonstrating simple use of the C++ API: see the [examples/native_apps](https://github.com/cmajor-lang/cmajor/tree/main/examples/native_apps) folder.
 
 ## Main API classes

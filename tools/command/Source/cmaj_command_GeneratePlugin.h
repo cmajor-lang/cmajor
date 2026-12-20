@@ -19,8 +19,8 @@
 #pragma once
 
 #include "../../../modules/compiler/include/cmaj_CppGenerationUtils.h"
-#include "cmaj_command_EmbeddedPluginHelpersFolder.h"
-#include "cmaj_command_EmbeddedIncludeFolder.h"
+#include "cmaj_EmbeddedPluginHelpersFolder.h"
+#include "cmaj_EmbeddedIncludeFolder.h"
 #include "choc/containers/choc_ZipFile.h"
 
 
