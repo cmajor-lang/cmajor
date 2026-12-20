@@ -21,7 +21,8 @@ Each patch is loaded in a real `cmaj server`, so its manifest and endpoints are 
 | `errors-using` | No errors from clicking and dragging all over it (a 7 × 5 grid, with Escape after each) |
 | `gestures` | Every parameter gesture it started has ended, and none ended that hadn't started |
 | `notes` | Every MIDI note it sent has a note-off |
-| `errors-resizing` | No errors from resizing it to half and one-and-a-half times its size |
+| `errors-resizing` | No errors from resizing it to half, three quarters and one-and-a-half times its size |
+| `fits` | If it scales itself (has `getScaleFactorLimits()`), then at each of those sizes that its limits allow, it fits its container without overflowing it (which would give hosts scrollbars) |
 | `listeners`, `page-listeners`, `errors-closing` | Taking it out of the page removes every listener it added to its connection, and to the document and window, without errors |
 
 A check that fails for a patch that's known not to pass it yet is listed in `knownIssues`, at the top of `test-patch-guis.mjs`, with the reason. Those are reported, but don't fail the tests. When one gets fixed, the tests say so: take it off the list then, so that it can't come back. A new GUI should pass them all.

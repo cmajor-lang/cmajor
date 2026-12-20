@@ -88,9 +88,13 @@ export async function createPatchView (patchConnection, preferredType)
 /** If a patch view declares itself to be scalable, this will attempt to scale it to fit
  *  into a given parent element.
  *
+ *  A scaled view's parent is given the view's scaled size, so that it takes up the same
+ *  space as the view appears to, and can be centred or scrolled like any other element.
+ *  Otherwise the parent fills its own container.
+ *
  *  @param {HTMLElement} view - the patch view
- *  @param {HTMLElement} parentToScale - the patch view's direct parent element, to which
- *                                       the scale factor will be applied
+ *  @param {HTMLElement} parentToScale - the patch view's direct parent element, which is
+ *                                       sized to fit the scaled view
  *  @param {HTMLElement | null} parentContainerToFitTo - an outer parent of the view, whose bounds
  *                                                the view will be made to fit
  */
@@ -114,25 +118,40 @@ export function scalePatchViewToFit (view, parentToScale, parentContainerToFitTo
         const minScale = scaleLimits.minScale || 0.25;
         const maxScale = scaleLimits.maxScale || 5.0;
 
+        // (the view is absolutely positioned, so its size is its own, not one that it gets from
+        // the parent, and offsetWidth/Height give it without the scaling)
+        view.style.position = "absolute";
+        view.style.left = "0";
+        view.style.top = "0";
+        view.style.transformOrigin = "0 0";
+
         const targetSize = getClientSize (/** @type {HTMLElement} */ (parentContainerToFitTo));
-        const clientSize = getClientSize (view);
+        const viewWidth = view.offsetWidth, viewHeight = view.offsetHeight;
 
-        const scaleW = targetSize.width / clientSize.width;
-        const scaleH = targetSize.height / clientSize.height;
+        if (viewWidth <= 0 || viewHeight <= 0 || targetSize.width <= 0 || targetSize.height <= 0)
+            return;
 
-        const scale = Math.min (maxScale, Math.max (minScale, Math.min (scaleW, scaleH)));
+        const scale = Math.min (maxScale, Math.max (minScale, Math.min (targetSize.width / viewWidth,
+                                                                        targetSize.height / viewHeight)));
 
-        // (the holder is sized so that once it's scaled it's the size of its parent again: left
-        // at 100%, scaling it up would make it overflow its parent, and give the page scrollbars)
-        parentToScale.style.transform = `scale(${scale})`;
-        parentToScale.style.width = `${100 / scale}%`;
-        parentToScale.style.height = `${100 / scale}%`;
+        view.style.transform = `scale(${scale})`;
+
+        // (the parent is the size the view appears to be, and clips the view's unscaled box,
+        // because browsers count a transformed element's unscaled box in the scrollable area
+        // of the element that holds it, so a view scaled down would give its host scrollbars)
+        parentToScale.style.width  = `${viewWidth * scale}px`;
+        parentToScale.style.height = `${viewHeight * scale}px`;
+        parentToScale.style.overflow = "hidden";
+        parentToScale.style.overflow = "clip";   // (where supported, as it doesn't make the parent scrollable)
     }
     else
     {
-        parentToScale.style.transform = "none";
+        for (const property of ["position", "left", "top", "transform", "transform-origin"])
+            view.style.removeProperty (property);
+
         parentToScale.style.width = "100%";
         parentToScale.style.height = "100%";
+        parentToScale.style.overflow = "visible";
     }
 }
 
@@ -144,7 +163,7 @@ class PatchViewHolder extends HTMLElement
     {
         super();
         this.view = view;
-        this.setAttribute ("style", "display: block; position: relative; width: 100%; height: 100%; overflow: visible; transform-origin: 0% 0%;");
+        this.setAttribute ("style", "display: block; position: relative; width: 100%; height: 100%; overflow: visible;");
     }
 
     connectedCallback()

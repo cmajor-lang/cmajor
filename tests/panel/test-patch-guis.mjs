@@ -179,14 +179,40 @@ async function testAnyPatchGui (guis, name, t, patchName)
     const stuckNotes = getNotesLeftOn (await page.getSent());
     check ("notes", stuckNotes.length === 0, "every MIDI note it sent has a note-off: " + (stuckNotes.join (", ") || "none left on"));
 
-    // Resize it
-    for (const scale of [0.5, 1.5, 1])
+    // Resize it, and if it scales itself, check that it fits wherever it can, without scrollbars
+    const overflows = [];
+
+    for (const scale of [0.5, 0.75, 1.5, 1])
     {
         await page.setSize (Math.round (width * scale), Math.round (height * scale));
         await sleep (200);
+
+        const fit = await page.evaluate (`(() => {
+            const limits = window.view.getScaleFactorLimits?.();
+            if (! limits)
+                return null;
+
+            // (measured as a scrolling container, as hosts' are)
+            const host = document.getElementById ("host");
+            host.style.overflow = "auto";
+            const result = { limits, view: [window.view.clientWidth, window.view.clientHeight],
+                             client: [host.clientWidth, host.clientHeight], scroll: [host.scrollWidth, host.scrollHeight] };
+            host.style.overflow = "";
+            return result;
+        })()`);
+
+        if (fit)
+        {
+            const neededScale = Math.min (fit.client[0] / fit.view[0], fit.client[1] / fit.view[1]);
+            const canFit = neededScale >= (fit.limits.minScale || 0.25) && neededScale <= (fit.limits.maxScale || 5.0);
+
+            if (canFit && (fit.scroll[0] > fit.client[0] + 1 || fit.scroll[1] > fit.client[1] + 1))
+                overflows.push (`in ${fit.client.join (" x ")}, its content is ${fit.scroll.join (" x ")}`);
+        }
     }
 
     await checkNoErrors ("errors-resizing", "from resizing it");
+    check ("fits", overflows.length === 0, "if it scales, it fits its container without overflowing: " + (overflows.join ("; ") || "it does"));
 
     // Close it
     await page.evaluate ("window.removeView(); 1");

@@ -312,7 +312,7 @@ async function loadPatch()
         audioContext.resume();
 
         if (connection?.manifest?.isInstrument
-             && ! view.hasOnscreenKeyboard)
+             && ! view?.view?.hasOnscreenKeyboard)
             createPianoKeyboard (connection);
     };
 
@@ -614,7 +614,7 @@ export default class CmajModule extends WebAudioModule
          border-bottom: 1px solid var(--line); flex-wrap: wrap; }
   /* (the title and status give up their space, with an ellipsis, before the buttons wrap) */
   .info { flex: 1 1 0; min-width: 16em; display: flex; align-items: center; gap: 10px; }
-  .controls { flex: none; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .controls { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .title { flex: 0 1 auto; min-width: 4em; overflow: hidden; text-overflow: ellipsis;
            font-weight: 700; letter-spacing: .06em; white-space: nowrap; }
   .title small { font-weight: 400; letter-spacing: 0; color: var(--dim); margin-left: 6px; }
@@ -630,8 +630,10 @@ export default class CmajModule extends WebAudioModule
   button.on { background: var(--accent); color: #000; border-color: var(--accent); }
   #file { max-width: 16em; overflow: hidden; text-overflow: ellipsis; }
   #panel { flex: 1; min-height: 0; position: relative; overflow: auto; }
-  /* a custom GUI has a fixed size, so centre it in the space available */
-  #panel.custom-gui > * { display: flex !important; }
+  /* a custom GUI has a fixed size, so centre it in the space available: a scalable one's holder
+     takes its scaled size, and otherwise the holder fills the panel, with the GUI inside it */
+  #panel.custom-gui { display: flex; }
+  #panel.custom-gui > * { margin: auto; flex-shrink: 0; display: flex !important; }
   #panel.custom-gui > * > * { margin: auto; flex-shrink: 0; }
   #keyboard-dock { flex: 0 0 auto; height: 100px; padding: 8px 16px; background: var(--bar); border-top: 1px solid var(--line); }
   #keyboard-dock > * { height: 100%; margin: 0 auto; outline: none; }
