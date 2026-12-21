@@ -35,6 +35,8 @@ namespace cmaj
     /// The description is hierarchical. Each node may itself be a graph with its own
     /// "nodes", and each graph owns the "connections" between the things inside it. A
     /// connection end whose "node" is null refers to an endpoint of the owning graph.
+    /// A processor that declares nodes lists them too, but has no "connections", because
+    /// its own code reads and writes their endpoints.
     ///
     /// The program should have been prepared with transformations::prepareForGraphGen,
     /// passing keepDelayedConnections = true so that delayed connections are reported as
@@ -145,6 +147,8 @@ namespace cmaj
 
             if (graph != nullptr)
                 addGraphContent (node, *graph, path);
+            else if (! processor.nodes.empty())
+                addProcessorNodes (node, processor, path);
 
             return node;
         }
@@ -316,6 +320,22 @@ namespace cmaj
 
             node.addMember ("nodes", nodes);
             node.addMember ("connections", connections);
+        }
+
+        /// A processor can own nodes too, but its code moves the data in and out of
+        /// them, so it has nodes but no connections
+        void addProcessorNodes (choc::value::Value& node, const AST::ProcessorBase& processor, const std::string& processorPath)
+        {
+            auto nodes = choc::value::createEmptyArray();
+
+            for (auto& n : processor.nodes)
+            {
+                auto& graphNode = AST::castToRef<AST::GraphNode> (n);
+                auto path = graph_paths::createNodePath (processorPath, graphNode.getOriginalName());
+                nodes.addArrayElement (createNode (createNodeID(), path, graphNode, *graphNode.getProcessorType()));
+            }
+
+            node.addMember ("nodes", nodes);
         }
 
         /// The console endpoints are left out of the endpoint lists, so connections to them

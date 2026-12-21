@@ -455,6 +455,81 @@ graph Oversampled [[ main ]]
     }
 
     //==============================================================================
+    static void checkProcessorNodes (choc::test::TestProgress& progress)
+    {
+        CHOC_TEST (ProcessorNodes);
+
+        auto json = generateGraphStructure (progress, std::string (R"(
+graph Outer [[ main ]]
+{
+    input  stream float in;
+    output stream float out;
+
+    node switcher = Switcher;
+
+    connection in -> switcher -> out;
+}
+
+processor Switcher
+{
+    input  stream float in;
+    output stream float out;
+
+    node a = GainProcessor;
+    node b = Inner[2];
+
+    void main()
+    {
+        loop
+        {
+            a.in <- in;
+            a.advance();
+            b[0].in <- a.out;
+            b[0].advance();
+            out <- b[0].out;
+            advance();
+        }
+    }
+}
+
+graph Inner
+{
+    input  stream float in;
+    output stream float out;
+
+    connection in -> GainProcessor -> out;
+}
+)") + gainProcessorSource);
+
+        if (json.isVoid())
+            return;
+
+        auto switcher = findNode (json["root"], "switcher");
+        CHOC_EXPECT_FALSE (switcher["isGraph"].getBool());
+        CHOC_EXPECT_EQ (switcher["nodes"].size(), 2u);
+        CHOC_EXPECT_FALSE (switcher.hasObjectMember ("connections"));
+
+        auto a = findNode (switcher, "a");
+        CHOC_EXPECT_EQ (a["processor"].getString(), "GainProcessor");
+        CHOC_EXPECT_EQ (a["path"].getString(), "switcher.a");
+        CHOC_EXPECT_TRUE (isLocationAtLine (a["nodeSource"], 17));
+        CHOC_EXPECT_EQ (a["inputs"][0]["path"].getString(), "switcher.a.in");
+
+        // nested graphs inside a processor's nodes are described in full
+        auto b = findNode (switcher, "b");
+        CHOC_EXPECT_TRUE (b["isGraph"].getBool());
+        CHOC_EXPECT_EQ (b["arraySize"].getWithDefault<int32_t> (0), 2);
+        CHOC_EXPECT_EQ (b["nodes"].size(), 1u);
+        CHOC_EXPECT_EQ (b["connections"].size(), 2u);
+        CHOC_EXPECT_EQ (b["nodes"][0]["path"].getString(), "switcher.b.GainProcessor");
+
+        // node ids are unique across the whole description
+        CHOC_EXPECT_TRUE (a["id"].getString() != b["id"].getString());
+        CHOC_EXPECT_TRUE (a["id"].getString() != switcher["id"].getString());
+        CHOC_EXPECT_TRUE (b["nodes"][0]["id"].getString() != a["id"].getString());
+    }
+
+    //==============================================================================
     static void checkTypeSources (choc::test::TestProgress& progress)
     {
         CHOC_TEST (TypeSources);
@@ -699,6 +774,7 @@ processor Typed [[ main ]]
         checkDelayedAndEventConnections (progress);
         checkEndpointArrayElements (progress);
         checkInterpolation (progress);
+        checkProcessorNodes (progress);
         checkTypeSources (progress);
         checkPatchGraphHTML (progress);
         checkPatchPanelAssets (progress);

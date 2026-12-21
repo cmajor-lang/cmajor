@@ -324,7 +324,7 @@ function buildSVGTree (positioned, options)
         const x = node.x + 4, y = node.y + m.nodePadding - 3;
 
         return h ("g", { class: "toggle", "data-toggle-id": node.id },
-                  h ("title", {}, node.isCollapsed ? "Expand this graph" : "Collapse this graph"),
+                  h ("title", {}, `${node.isCollapsed ? "Expand" : "Collapse"} this ${node.isGraph ? "graph" : "processor"}`),
                   h ("rect", { x, y, width: size, height: size }),
                   h ("text", { class: "dim", x: x + size / 2, y: y + size - 4, "font-size": m.titleSize, "text-anchor": "middle" },
                      node.isCollapsed ? "▸" : "▾"));
@@ -346,7 +346,7 @@ function buildSVGTree (positioned, options)
         }
         else
         {
-            const classes = ["node", "box", node.isGraph ? "collapsed-graph" : "", node.data.isImplicit ? "implicit" : ""].join (" ");
+            const classes = ["node", "box", node.isGraph || node.isCollapsed ? "collapsed-graph" : "", node.data.isImplicit ? "implicit" : ""].join (" ");
             const textX = node.x + m.nodePadding + (node.canCollapse ? m.titleSize + 2 : 0);
 
             boxLayers.push (h ("g", { class: classes, "data-node-id": node.id, "data-path": node.data.path },

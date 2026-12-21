@@ -16,7 +16,7 @@
 //  EXPRESSED OR IMPLIED, INCLUDING MERCHANTABILITY AND FITNESS FOR PURPOSE, ARE
 //  DISCLAIMED.
 
-import { getGraphNodeIDsBelowDepth, createLayeredLayoutEngine } from "./layout.js";
+import { getGraphNodeIDsBelowDepth, createLayeredLayoutEngine, hasNodes } from "./layout.js";
 import { renderSVGElement } from "./render-svg.js";
 import { ActivityOverlay, getActivityPaths } from "./activity.js";
 
@@ -724,7 +724,7 @@ function getGraphNodeIDsForPaths (model, paths)
 
     const visit = (node) =>
     {
-        if (node.isGraph && wanted.has (node.path))
+        if ((node.isGraph || hasNodes (node)) && wanted.has (node.path))
             ids.push (node.id);
 
         for (const child of node.nodes ?? [])

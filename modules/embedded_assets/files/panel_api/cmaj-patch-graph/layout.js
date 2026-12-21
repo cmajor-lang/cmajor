@@ -59,9 +59,9 @@ import { layoutLevel } from "./layered-layout.js";
     PositionedNode:
     {
         id, parentId, depth, data,  // data = the node object from the JSON
-        isGraph, isCollapsed,       // isCollapsed: a graph drawn as a box, without its contents
-        isExpandedGraph,            // a graph drawn as a container of its child nodes
-        canCollapse,                // a nested graph that has child nodes to show or hide
+        isGraph, isCollapsed,       // isCollapsed: a node with child nodes, drawn as a box without them
+        isExpandedGraph,            // a graph (or a processor that has nodes) drawn as a container of its child nodes
+        canCollapse,                // a nested node that has child nodes to show or hide
         x, y, width, height, headerHeight,
         title, subtitle,            // header text lines (subtitle may be empty)
         badges: [{ kind: "array" | "clock", text }],
@@ -115,15 +115,22 @@ export function measureText (text, fontSize, metrics = defaultMetrics)
     return Math.ceil (String (text).length * fontSize * metrics.charWidth);
 }
 
-/// Returns the IDs of all graph nodes at or below the given nesting depth (the root is
-/// depth 0). Passing these as collapsedNodeIDs is a good default for big patches.
+/// True if a node in the JSON contains other nodes: a graph, or a processor that declares nodes
+export function hasNodes (node)
+{
+    return (node.nodes?.length ?? 0) > 0;
+}
+
+/// Returns the IDs of all graph nodes (and processors containing nodes) at or below the given
+/// nesting depth (the root is depth 0). Passing these as collapsedNodeIDs is a good default
+/// for big patches.
 export function getGraphNodeIDsBelowDepth (model, depth)
 {
     const ids = [];
 
     const visit = (node, d) =>
     {
-        if (node.isGraph && d >= depth)
+        if ((node.isGraph || hasNodes (node)) && d >= depth)
             ids.push (node.id);
 
         for (const child of node.nodes ?? [])
@@ -418,8 +425,8 @@ class PatchGraphLayout
 
     layoutNode (node, parentId, depth)
     {
-        const hasChildNodes = (node.nodes?.length ?? 0) > 0;
-        const isExpandedGraph = node.isGraph && hasChildNodes && ! this.collapsed.has (node.id);
+        const hasChildNodes = hasNodes (node);
+        const isExpandedGraph = hasChildNodes && ! this.collapsed.has (node.id);
 
         const info = {
             id: node.id,
@@ -427,8 +434,8 @@ class PatchGraphLayout
             depth,
             data: node,
             isGraph: node.isGraph,
-            canCollapse: node.isGraph && hasChildNodes && depth > 0,
-            isCollapsed: node.isGraph && hasChildNodes && ! isExpandedGraph,
+            canCollapse: hasChildNodes && depth > 0,
+            isCollapsed: hasChildNodes && ! isExpandedGraph,
             isExpandedGraph,
             title: this.getTitle (node),
             subtitle: this.getSubtitle (node),
