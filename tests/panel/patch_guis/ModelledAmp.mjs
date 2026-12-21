@@ -2,7 +2,7 @@
 // test-patch-guis.mjs after the checks that every patch GUI gets. See README.md for how these work.
 //
 // The GUI starts with the patch's initial parameter values (gain 0 dB, tone controls at 5,
-// reverb 0, master 0 dB): if those change, so must these.
+// reverb 0, master 0 dB, the Full model): if those change, so must these.
 
 import { join } from "node:path";
 import { sleep } from "../harness/patch-gui.mjs";
@@ -15,6 +15,7 @@ export default async function testModelledAmp (guis, name, t)
     await testDragging (guis, name, t);
     await testWheelAndKeys (guis, name, t);
     await testPowerSwitch (guis, name, t);
+    await testModelSwitch (guis, name, t);
 
     const page = await guis.open (name, { width: size.width / 2, height: size.height / 2 });
     t.check ((await page.getErrors()).length === 0, "no errors at half size");
@@ -128,4 +129,39 @@ async function testPowerSwitch (guis, name, t)
     await page.key (" ", "Space");
     await sleep (100);
     t.check (JSON.stringify (valuesSent (await page.getSent(), "bypass")) === "[true]" && ! await isLit(), "Space toggles the focused light");
+}
+
+async function testModelSwitch (guis, name, t)
+{
+    const page = await guis.open (name, { ...size, deviceScaleFactor: 2 });
+    const isFull = () => page.inView (`! this.shadowRoot.getElementById ("model-switch").classList.contains ("lite")`);
+    const leverAngle = () => page.inView (`new DOMMatrix (getComputedStyle (this.shadowRoot.querySelector ("#model-switch .lever")).transform).d`);
+    t.check (await isFull(), "the model switch starts at FULL");
+    t.check (await page.inView (`this.shadowRoot.getElementById ("model-switch").getAttribute ("aria-checked")`) === "true", "it's checked when FULL");
+
+    const r = await page.rectOf ("#model-switch");
+    const master = await page.rectOf ("#knob-master");
+    const power = await page.rectOf ("#power");
+    t.check (master.x < r.x && r.x < power.x, "it's between the MASTER knob and the POWER light");
+
+    await page.clearSent();
+    await page.click (r.x, r.y);
+    await sleep (300);
+    let sent = await page.getSent();
+    t.check (JSON.stringify (valuesSent (sent, "modelSize")) === "[0]", "clicking it switches to the Lite model");
+    t.check (JSON.stringify (sent.map (m => m.type)) === `["send_gesture_start","send_value","send_gesture_end"]`, "the click is one gesture");
+    t.check (! await isFull() && await leverAngle() === -1, "the lever flips down");
+
+    if (screenshots)
+        await page.screenshot (join (screenshots, "gui-ModelledAmp-lite.png"));
+
+    await page.clearSent();
+    await page.click (r.x, r.y);
+    await sleep (300);
+    t.check (JSON.stringify (valuesSent (await page.getSent(), "modelSize")) === "[1]" && await isFull(), "clicking it again switches back to Full");
+
+    await page.clearSent();
+    await page.key (" ", "Space");
+    await sleep (100);
+    t.check (JSON.stringify (valuesSent (await page.getSent(), "modelSize")) === "[0]" && ! await isFull(), "Space toggles the focused switch");
 }

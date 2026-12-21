@@ -17,8 +17,8 @@
 // The reverb tests play a burst of noise into the SpringReverb, change its amount
 // at given times, and check that its output is audible or exactly silent in given
 // sections. The tone stack tests play a sine through the ToneStack and check its
-// gain, and the bypass tests check the Bypass crossfader's output. The last test
-// runs the whole amp, including the NAM model, at a rate other than the model's.
+// gain, and the bypass tests check the Bypass crossfader's output. The last tests
+// run the whole amp, including the NAM model (Full and Lite), at a rate other than the model's.
 //
 // ReverbTest arguments: amount at the start (negative to leave it at its initial value),
 //                       time1, amount1, time2, amount2, seconds of noise input,
@@ -135,4 +135,8 @@ graph Test { output event int out;  node t = tests::BypassTest (true, -20.0f);  
 
 ## testLongProcessor()
 // The whole amp makes a sensible level at 44.1kHz, where the model runs resampled to 48kHz
-graph Test { output event int out;  node t = tests::AmpTest;  connection t.out -> out; }
+graph Test { output event int out;  node t = tests::AmpTest (1.0f);  connection t.out -> out; }
+
+## testLongProcessor()
+// So does its Lite model
+graph Test { output event int out;  node t = tests::AmpTest (0.0f);  connection t.out -> out; }

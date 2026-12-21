@@ -13,7 +13,8 @@
 
 /// Wraps the NAM capture (the Model graph in model.cmajor) with an input gain
 /// in front of it, and a spring reverb, bass/middle/treble tone stack and master
-/// volume after it. The reverb return is mixed in before the tone stack.
+/// volume after it. The reverb return is mixed in before the tone stack. The
+/// model's modelSize parameter chooses between its Lite and Full versions.
 graph ModelledAmp
 {
     input stream float<1> in;
@@ -25,6 +26,7 @@ graph ModelledAmp
     input toneStack.treble;
     input springs.amount     reverb;
     input masterGain.volume  master   [[ name: "Master", min: -40, max: 12, init: 0, step: 0.1, unit: "dB" ]];
+    input amp.modelSize;
     input bypassSwitch.bypass;
 
     node

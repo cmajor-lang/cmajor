@@ -11,8 +11,9 @@
 //  This code may be used under either a GPLv3 or commercial
 //  license: see LICENSE.md for more details.
 
-// A 1960s-style amp head: black tolex, a brushed aluminium control strip, and black
-// knobs with numbered skirts that turn under a fixed index line.
+// A 1960s-style amp head: black tolex, a brushed aluminium control strip, black
+// knobs with numbered skirts that turn under a fixed index line, a chrome toggle
+// switch that chooses the Full or Lite model, and a jewelled pilot light.
 
 import { cmajorLogoInlineSvg } from "./logo.js";
 
@@ -20,13 +21,15 @@ const width = 900, height = 340;
 
 // Each knob's parameter, with fallbacks used until the patch's status arrives
 const knobs = [
-    { endpointID: "gain",   label: "GAIN",   x: 185, min: -20, max: 20, init: 0, unit: "dB" },
-    { endpointID: "treble", label: "TREBLE", x: 300, min: 0,   max: 10, init: 5 },
-    { endpointID: "middle", label: "MIDDLE", x: 395, min: 0,   max: 10, init: 5 },
-    { endpointID: "bass",   label: "BASS",   x: 490, min: 0,   max: 10, init: 5 },
-    { endpointID: "reverb", label: "REVERB", x: 610, min: 0,   max: 10, init: 0 },
-    { endpointID: "master", label: "MASTER", x: 715, min: -40, max: 12, init: 0, unit: "dB" },
+    { endpointID: "gain",   label: "GAIN",   x: 178, min: -20, max: 20, init: 0, unit: "dB" },
+    { endpointID: "treble", label: "TREBLE", x: 288, min: 0,   max: 10, init: 5 },
+    { endpointID: "middle", label: "MIDDLE", x: 378, min: 0,   max: 10, init: 5 },
+    { endpointID: "bass",   label: "BASS",   x: 468, min: 0,   max: 10, init: 5 },
+    { endpointID: "reverb", label: "REVERB", x: 580, min: 0,   max: 10, init: 0 },
+    { endpointID: "master", label: "MASTER", x: 680, min: -40, max: 12, init: 0, unit: "dB" },
 ];
+
+const modelSwitchX = 758, powerX = 828;
 
 const knobSize = 72;
 const degreesPerNumber = 30;   // the skirt's numbers 0 to 10 span 300 degrees
@@ -47,6 +50,7 @@ class AmpHeadView extends HTMLElement
             this.setUpKnob (knob);
 
         this.setUpPowerSwitch();
+        this.setUpModelSwitch();
 
         this.statusListener = (status) => this.updateFromStatus (status);
     }
@@ -60,6 +64,7 @@ class AmpHeadView extends HTMLElement
             this.listenToParameter (knob.endpointID, (value) => this.setKnobValue (knob, value));
 
         this.listenToParameter ("bypass", (value) => this.setBypassed (!! value));
+        this.listenToParameter ("modelSize", (value) => this.setFullModel (value >= 0.5));
     }
 
     listenToParameter (endpointID, listener)
@@ -110,33 +115,11 @@ class AmpHeadView extends HTMLElement
         this.powerSwitch = this.root.getElementById ("power");
         this.setBypassed (false);
 
-        const toggle = () =>
+        this.setUpToggle (this.powerSwitch, () =>
         {
-            const bypass = ! this.bypassed;
-            this.setBypassed (bypass);
-            this.patchConnection.sendParameterGestureStart ("bypass");
-            this.patchConnection.sendEventOrValue ("bypass", bypass);
-            this.patchConnection.sendParameterGestureEnd ("bypass");
-        };
-
-        this.powerSwitch.addEventListener ("click", () =>
-        {
-            this.powerSwitch.classList.remove ("keyboard-focus");
-            toggle();
+            this.setBypassed (! this.bypassed);
+            this.sendParameterChange ("bypass", this.bypassed);
         });
-
-        this.powerSwitch.addEventListener ("keydown", (e) =>
-        {
-            if (e.key === " " || e.key === "Enter")
-            {
-                e.preventDefault();
-                this.powerSwitch.classList.add ("keyboard-focus");
-                toggle();
-            }
-        });
-
-        this.powerSwitch.addEventListener ("keyup", (e) => { if (e.key === "Tab") this.powerSwitch.classList.add ("keyboard-focus"); });
-        this.powerSwitch.addEventListener ("blur", () => this.powerSwitch.classList.remove ("keyboard-focus"));
     }
 
     setBypassed (bypassed)
@@ -144,6 +127,56 @@ class AmpHeadView extends HTMLElement
         this.bypassed = bypassed;
         this.powerSwitch.classList.toggle ("off", bypassed);
         this.powerSwitch.setAttribute ("aria-checked", ! bypassed);
+    }
+
+    // The toggle switch flips between the model's Full (up) and Lite (down) versions
+    setUpModelSwitch()
+    {
+        this.modelSwitch = this.root.getElementById ("model-switch");
+        this.setFullModel (true);
+
+        this.setUpToggle (this.modelSwitch, () =>
+        {
+            this.setFullModel (! this.fullModel);
+            this.sendParameterChange ("modelSize", this.fullModel ? 1 : 0);
+        });
+    }
+
+    setFullModel (full)
+    {
+        this.fullModel = full;
+        this.modelSwitch.classList.toggle ("lite", ! full);
+        this.modelSwitch.setAttribute ("aria-checked", full);
+    }
+
+    sendParameterChange (endpointID, value)
+    {
+        this.patchConnection.sendParameterGestureStart (endpointID);
+        this.patchConnection.sendEventOrValue (endpointID, value);
+        this.patchConnection.sendParameterGestureEnd (endpointID);
+    }
+
+    // Makes an element toggle when it's clicked, or when it has the focus and Space or Enter is pressed
+    setUpToggle (element, toggle)
+    {
+        element.addEventListener ("click", () =>
+        {
+            element.classList.remove ("keyboard-focus");
+            toggle();
+        });
+
+        element.addEventListener ("keydown", (e) =>
+        {
+            if (e.key === " " || e.key === "Enter")
+            {
+                e.preventDefault();
+                element.classList.add ("keyboard-focus");
+                toggle();
+            }
+        });
+
+        element.addEventListener ("keyup", (e) => { if (e.key === "Tab") element.classList.add ("keyboard-focus"); });
+        element.addEventListener ("blur", () => element.classList.remove ("keyboard-focus"));
     }
 
     setUpKnob (knob)
@@ -331,6 +364,59 @@ function getKnobHTML (knob)
   <div class="knob-cap"><div class="knob-turning"></div></div>
 </div>
 <div id="label-${knob.endpointID}" class="label" style="left: ${knob.x - 50}px">${knob.label}</div>`;
+}
+
+// The toggle, centred on its pivot, with the lever pointing up
+function getToggleSVG()
+{
+    const hexagon = [...Array (6).keys()].map (i => `${(11 * Math.cos ((i * 60 + 30) * Math.PI / 180)).toFixed (2)},${(11 * Math.sin ((i * 60 + 30) * Math.PI / 180)).toFixed (2)}`).join (" ");
+    // Seen at an angle, the lever narrows into the bushing and widens to a rounded tip
+    const leverShape = "M -1.6 1 L -6 -17 A 6 6 0 0 1 6 -17 L 1.6 1 Z";
+
+    return `
+<svg viewBox="-26 -28 52 56">
+  <defs>
+    <linearGradient id="toggle-plate" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fbfbf8" /><stop offset="0.45" stop-color="#a9aaa5" />
+      <stop offset="0.6" stop-color="#e4e4e0" /><stop offset="1" stop-color="#6e6f6b" />
+    </linearGradient>
+    <linearGradient id="toggle-nut" x1="0" y1="0" x2="0.3" y2="1">
+      <stop offset="0" stop-color="#ffffff" /><stop offset="0.3" stop-color="#b4b5b0" />
+      <stop offset="0.55" stop-color="#5c5d57" /><stop offset="0.8" stop-color="#cfd0cb" />
+      <stop offset="1" stop-color="#6f706b" />
+    </linearGradient>
+    <linearGradient id="toggle-lever" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#55564f" /><stop offset="0.3" stop-color="#f4f4f1" />
+      <stop offset="0.55" stop-color="#b3b4af" /><stop offset="1" stop-color="#4b4c48" />
+    </linearGradient>
+    <linearGradient id="toggle-lever-shade" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#000" stop-opacity="0.55" /><stop offset="0.45" stop-color="#000" stop-opacity="0" />
+      <stop offset="1" stop-color="#fff" stop-opacity="0.2" />
+    </linearGradient>
+    <radialGradient id="toggle-bushing" cx="0.4" cy="0.35" r="0.7">
+      <stop offset="0" stop-color="#ffffff" /><stop offset="0.5" stop-color="#a5a6a1" />
+      <stop offset="1" stop-color="#55564f" />
+    </radialGradient>
+    <radialGradient id="toggle-hole" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#0b0b0b" /><stop offset="0.75" stop-color="#1c1c1c" />
+      <stop offset="1" stop-color="#4a4a47" />
+    </radialGradient>
+    <filter id="toggle-blur" x="-1" y="-1" width="3" height="3"><feGaussianBlur stdDeviation="1.1" /></filter>
+  </defs>
+  <circle r="16" fill="rgba(0,0,0,0.35)" transform="translate(1.5 2.5)" filter="url(#toggle-blur)" />
+  <circle r="15.5" fill="url(#toggle-plate)" stroke="rgba(0,0,0,0.55)" stroke-width="0.8" />
+  <polygon points="${hexagon}" fill="url(#toggle-nut)" stroke="rgba(0,0,0,0.6)" stroke-width="0.7" />
+  <circle r="6.4" fill="url(#toggle-bushing)" stroke="rgba(0,0,0,0.55)" stroke-width="0.6" />
+  <circle r="5.2" fill="none" stroke="rgba(0,0,0,0.25)" stroke-width="0.5" />
+  <circle r="3.5" fill="url(#toggle-hole)" />
+  <path class="lever-shadow" d="${leverShape}" fill="#000" opacity="0.4" filter="url(#toggle-blur)" />
+  <g class="lever">
+    <path d="${leverShape}" fill="url(#toggle-lever)" stroke="rgba(0,0,0,0.35)" stroke-width="0.35" />
+    <path d="${leverShape}" fill="url(#toggle-lever-shade)" />
+    <path d="M -1.3 -3 L -3.6 -17" stroke="#fff" stroke-opacity="0.75" stroke-width="1" stroke-linecap="round" />
+    <ellipse cx="-2.2" cy="-20.3" rx="1.8" ry="1" fill="#fff" fill-opacity="0.85" />
+  </g>
+</svg>`;
 }
 
 function svgDataURL (svg)
@@ -626,7 +712,7 @@ function getHTML()
 
 .jewel-bezel {
     position: absolute;
-    left: ${805 - 18}px;
+    left: ${powerX - 18}px;
     top: 45px;
     width: 36px;
     height: 36px;
@@ -660,6 +746,51 @@ function getHTML()
     background: radial-gradient(circle at 40% 35%, rgba(255,235,225,0.75) 0 1.5px, #6e1410 3px, #4a0a07 7px, #2a0402 11px, #160100 12px),
                 repeating-conic-gradient(rgba(255,255,255,0.12) 0deg 30deg, rgba(0,0,0,0.25) 30deg 60deg);
     box-shadow: inset 0 0 3px rgba(0,0,0,0.8);
+}
+
+/* A chrome toggle with a long tapered lever, on a hex nut. The lever flips through
+   the vertical (scaleY) between up and down, and its shadow falls down and to the right. */
+.toggle {
+    position: absolute;
+    left: ${modelSwitchX - 26}px;
+    top: 35px;
+    width: 52px;
+    height: 56px;
+    border-radius: 12px;
+    cursor: pointer;
+    outline: none;
+}
+
+.toggle.keyboard-focus {
+    box-shadow: 0 0 0 3px rgba(190,40,30,0.55);
+}
+
+.toggle svg {
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+}
+
+.toggle .lever,
+.toggle .lever-shadow {
+    transition: transform 0.08s ease-in;
+}
+
+.toggle .lever-shadow           { transform: translate(2px, 3px); }
+.toggle.lite .lever-shadow      { transform: translate(2px, 3px) scaleY(-1); }
+.toggle.lite .lever             { transform: scaleY(-1); }
+
+.toggle-legend {
+    position: absolute;
+    left: ${modelSwitchX - 30}px;
+    width: 60px;
+    height: 10px;
+    line-height: 10px;
+    text-align: center;
+    font-size: 8px;
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    color: #151515;
 }
 
 .logo-plate {
@@ -721,10 +852,15 @@ function getHTML()
 
   ${knobs.map (getKnobHTML).join ("")}
 
-  <div class="sublabel" style="left: 300px; width: 190px">TONE</div>
+  <div class="sublabel" style="left: ${knobs[1].x}px; width: ${knobs[3].x - knobs[1].x}px">TONE</div>
+
+  <div class="toggle-legend" style="top: 23px">FULL</div>
+  <div id="model-switch" class="toggle" role="switch" tabindex="0" aria-label="Full model">${getToggleSVG()}</div>
+  <div class="toggle-legend" style="top: 93px">LITE</div>
+  <div class="label" style="left: ${modelSwitchX - 50}px">MODEL</div>
 
   <div id="power" class="jewel-bezel" role="switch" tabindex="0" aria-label="Power"><div class="jewel"></div></div>
-  <div class="label" style="left: 755px">POWER</div>
+  <div class="label" style="left: ${powerX - 50}px">POWER</div>
 </div>
 
 <div class="logo-plate"><div class="logo-shadow"><div class="logo" role="img" aria-label="Cmajor"></div></div></div>

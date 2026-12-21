@@ -247,15 +247,16 @@ namespace tests
     //==============================================================================
     // Whole amp tests
 
-    /// Plays a -12dB sine into the amp with the reverb turned up
-    processor AmpDriver
+    /// Plays a -12dB sine into the amp with the reverb turned up, and sets the model's size
+    processor AmpDriver (float modelSize)
     {
         output stream float<1> audio;
-        output event float reverb;
+        output event float reverb, size;
 
         void main()
         {
             reverb <- 5.0f;
+            size <- modelSize;
 
             let amplitude = std::levels::dBtoGain (-12.0f);
             float64 phase;
@@ -298,11 +299,11 @@ namespace tests
         }
     }
 
-    graph AmpTest
+    graph AmpTest (float modelSize)
     {
         output event int out;
 
-        node driver  = AmpDriver;
+        node driver  = AmpDriver (modelSize);
         node amp     = ModelledAmp;
         node checker = AmpChecker;
 
@@ -310,6 +311,7 @@ namespace tests
         {
             driver.audio  -> amp.in;
             driver.reverb -> amp.reverb;
+            driver.size   -> amp.modelSize;
             amp.out       -> checker.in;
             checker.out   -> out;
         }
