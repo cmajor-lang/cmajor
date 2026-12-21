@@ -14,11 +14,15 @@
 //                    whole blocks, so it rounds its prewarm length up to a multiple
 //                    of this, which the test's block size must not exceed
 //   FAST_TANH=0|1    whether to enable NAM's fast tanh/sigmoid approximations
+//   SLIMMABLE_SIZES=<path>  a JSON file of { frameOffset, event } items, as the Cmajor patch's
+//                    modelSize input gets, each passed to SetSlimmableSize() at its frame,
+//                    which must be at the start of a block
 //   NAM_ENABLE_A2_FAST   enables NAM's specialised implementation of A2-shaped WaveNets
 
 #define NAM_SAMPLE_FLOAT 1
 
 #include "cpp_test_base.h"
+#include <fstream>
 
 // NAM is built as a unity build, since the cpp engine compiles a single file
 #include "NAM/activations.cpp"
@@ -73,6 +77,11 @@ struct test : cpp_test_base<INPUTS, OUTPUTS>
         _sessionID = sessionID;
         _frequency = frequency;
         model->Reset (frequency, BLOCK_SIZE);
+
+       #ifdef SLIMMABLE_SIZES
+        std::ifstream file (STRINGIZE_VALUE_OF (SLIMMABLE_SIZES));
+        slimmableSizes = nlohmann::json::parse (file);
+       #endif
     }
 
     void advance (int32_t frames)
@@ -80,10 +89,22 @@ struct test : cpp_test_base<INPUTS, OUTPUTS>
         static_assert (INPUTS == 1 && OUTPUTS == 1, "Only mono models are supported so far");
         assert (frames <= BLOCK_SIZE);
 
+        for (auto& size : slimmableSizes)
+        {
+            auto frame = size["frameOffset"].get<int64_t>();
+            assert (frame <= framesProcessed || frame >= framesProcessed + frames);
+
+            if (frame == framesProcessed)
+                dynamic_cast<nam::SlimmableModel&> (*model).SetSlimmableSize (size["event"].get<double>());
+        }
+
         float* inputs[] = { in };
         float* outputs[] = { out };
         model->process (inputs, outputs, frames);
+        framesProcessed += frames;
     }
 
     std::unique_ptr<nam::DSP> model;
+    nlohmann::json slimmableSizes = nlohmann::json::array();
+    int64_t framesProcessed = 0;
 };

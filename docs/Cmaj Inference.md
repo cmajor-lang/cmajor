@@ -22,7 +22,9 @@ You can run `cmajor/tools/nam/namToCmajor.py` to do the conversion, with argumen
     --name <name>            Optional name for the generated graph and patch - defaults to "Model"
     --exactTanh              Use exact tanh and sigmoid functions, rather than NAM's fast approximations
     --noPrewarm              Don't start from a prewarmed state
-    --slimmableSize <0..1>   For slimmable models, the size of the submodel to convert (default: the full model)
+    --slimmableSize <size>   For slimmable models, the size of the submodel to convert: 0 to 1, or 'lite' or 'full'
+                             (default: full). With --switchable, the initial size
+    --switchable             Convert every submodel of a slimmable model, and choose between them at run time
     --useFloat64             By default we use float32, but this changes the generated model to float64
     --noResampling           Run the model at the host's sample rate, rather than the rate it was trained at
 
@@ -60,7 +62,7 @@ We currently support the following NAM architectures:
 
 - `Sequential` models, whose submodels are run in series
 
-- `SlimmableContainer` models, with the submodel chosen at conversion time by `--slimmableSize`
+- `SlimmableContainer` models, such as A2, whose A2-Lite and A2-Full submodels trade accuracy for CPU. The submodel is chosen at conversion time by `--slimmableSize`, or with `--switchable`, all of them are converted and a `modelSize` parameter (shown as a Lite/Full choice for A2) chooses which one runs. As in NAM, a newly chosen submodel restarts from its prewarmed state.
 
 - All of NAM's activations, including `PReLU`, `LeakyReLU` and `LeakyHardtanh`
 

@@ -653,22 +653,33 @@ namespace nam (using floatType = float32)
 
         /// A dilated causal convolution (nam::Conv1D), with NAM's flat weight layout.
         /// prewarmInput fills the history, to give the state NAM's prewarm leaves behind.
+        /// A reset event returns it to that state.
         processor Conv1d (int inChannels, int outChannels, int kernelSize, int dilation, int groups, bool hasBias,
                           int numWeights, floatType[numWeights] weights, floatType[inChannels] prewarmInput = 0)
         {
             input stream floatType<inChannels> in;
             output stream floatType<outChannels> out;
+            input event void reset;
 
             namespace conv = conv1d (inChannels, outChannels, kernelSize, dilation, groups, hasBias);
             static_assert (numWeights == conv::numWeights, "Wrong number of weights for this Conv1d");
 
             conv::State state;
 
+            event reset()
+            {
+                resetState();
+            }
+
             void init()
             {
                 int p = 0;
                 conv::load (state, weights, p);
+                resetState();
+            }
 
+            void resetState()
+            {
                 floatType<inChannels> x;
 
                 for (wrap<inChannels> i)
@@ -726,6 +737,7 @@ namespace nam (using floatType = float32)
         /// activationSlopes and secondaryActivationSlopes are the per-channel slopes of PReLU
         /// activations. prewarmConvInput is the constant input the dilated convolution sees
         /// while NAM prewarms the model (after any conv_pre_film), which fills its history.
+        /// A reset event returns it to that state.
         processor WaveNetLayer (int conditionSize, int channels, int bottleneck, int kernelSize, int dilation,
                                 int groupsInput, int groupsInputMixin, int layer1x1Groups,
                                 int head1x1OutChannels, int head1x1Groups,
@@ -739,6 +751,7 @@ namespace nam (using floatType = float32)
             input stream floatType<conditionSize> condition;
             output stream floatType<channels> out;
             output stream floatType<(config.head1x1 ? head1x1OutChannels : bottleneck)> head;
+            input event void reset;
 
             let isGated   = config.gatingMode == GatingMode::gated;
             let isBlended = config.gatingMode == GatingMode::blended;
@@ -788,6 +801,11 @@ namespace nam (using floatType = float32)
 
             floatType<bottleneck> primarySlopes, secondarySlopes;
 
+            event reset()
+            {
+                resetState();
+            }
+
             void init()
             {
                 // Same order as nam::wavenet::detail::Layer::set_weights_()
@@ -812,6 +830,11 @@ namespace nam (using floatType = float32)
                     secondarySlopes[i] = secondaryActivationSlopes[i];
                 }
 
+                resetState();
+            }
+
+            void resetState()
+            {
                 floatType<channels> x;
 
                 for (wrap<channels> i)
@@ -940,7 +963,8 @@ namespace nam (using floatType = float32)
         /// NAM prewarms a model by running a constant input (silence, unless the model follows
         /// another in a Sequential model) through it, which for an LSTM means 0.5 seconds at the
         /// model's sample rate. A non-zero prewarmFrames does this to the cell in init(), with
-        /// prewarmInput as the input, which is exact for the model's first cell.
+        /// prewarmInput as the input, which is exact for the model's first cell. A reset event
+        /// returns the cell to the state it had after init().
         processor Lstm (int inputSize,
                         int hiddenSize,
                         floatType[4 * hiddenSize, inputSize + hiddenSize] w,
@@ -954,6 +978,7 @@ namespace nam (using floatType = float32)
         {
             input stream floatType<inputSize> in;
             output stream floatType<hiddenSize> out;
+            input event void reset;
 
             namespace gateFn = activation (ActivationConfig (gateActivation, 0.01f, -1.0f, 1.0f, 0.01f, 0.01f));
             namespace cellFn = activation (ActivationConfig (cellActivation, 0.01f, -1.0f, 1.0f, 0.01f, 0.01f));
@@ -967,7 +992,13 @@ namespace nam (using floatType = float32)
 
             Gate inputGate, forgetGate, cellGate, outputGate;
 
-            floatType<hiddenSize> h, c;
+            floatType<hiddenSize> h, c, initialH, initialC;
+
+            event reset()
+            {
+                h = initialH;
+                c = initialC;
+            }
 
             void loadGate (Gate& gate, int gateIndex)
             {
@@ -1028,6 +1059,9 @@ namespace nam (using floatType = float32)
 
                 for (int n = 0; n < prewarmFrames; ++n)
                     step (x);
+
+                initialH = h;
+                initialC = c;
             }
 
             void main()

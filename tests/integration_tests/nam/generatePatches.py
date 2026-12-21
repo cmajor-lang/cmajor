@@ -9,14 +9,20 @@
 # generated patch, and expectedOutput-out.wav, which is written by NAM's C++ the first
 # time the test runs (use --singleThread for that, or the Cmajor patch may get there first).
 
-import os, shutil, subprocess, sys
+import json, os, shutil, subprocess, sys
 
 testDir = os.path.dirname (os.path.abspath (__file__))
 converter = os.path.join (testDir, "../../../tools/nam/namToCmajor.py")
 
-# (case name, model file relative to this folder, prewarm, fast tanh, float64). The NAM examples come
-# from NeuralAmpModelerCore; test_models holds synthetic ones made by makeTestModels.py.
+# (case name, model file relative to this folder, prewarm, fast tanh, float64, and optionally a dict
+# of extras). The NAM examples come from NeuralAmpModelerCore; test_models holds synthetic ones made
+# by makeTestModels.py. The extras are "args", more namToCmajor.py arguments, and "slimmableSizes",
+# a list of (frame, size) changes for SetSlimmableSize(), which are written to modelSize.json for
+# both NAM and the patch's modelSize input. Their frames must be multiples of the block size.
 examples = "NeuralAmpModelerCore/example_models/"
+
+def switches (*sizes):
+    return { "args": ["--switchable"], "slimmableSizes": list (sizes) }
 
 cases = [
     ("lstm/noPrewarm",                    examples + "lstm.nam",                     False, False, False),
@@ -33,6 +39,12 @@ cases = [
     ("slimmable_wavenet",                 examples + "slimmable_wavenet.nam",        True,  False, False),
     ("slimmable_container",               examples + "slimmable_container.nam",      True,  False, False),
     ("a2",                                examples + "A2.nam",                       True,  False, False),
+    ("a2_lite",                           examples + "A2.nam",                       True,  False, False,
+         { "args": ["--slimmableSize", "lite"], "slimmableSizes": [(0, 0.0)] }),
+    ("a2_switchable",                     examples + "A2.nam",                       True,  False, False,
+         switches ((3200, 0.0), (6400, 1.0), (9600, 0.25))),
+    ("slimmable_container_switchable",    examples + "slimmable_container.nam",      True,  False, False,
+         switches ((2400, 0.0), (4800, 0.5), (7200, 1.0), (9600, 0.4))),
     ("convnet",                           "test_models/convnet.nam",                 True,  False, False),
     ("convnet_batchnorm",                 "test_models/convnet_batchnorm.nam",       True,  False, False),
     ("linear",                            "test_models/linear.nam",                  True,  False, False),
@@ -103,18 +115,20 @@ graph Mono [[ main ]]
 }
 """
 
-def namReference (model, prewarm, fastTanh):
+def namReference (model, prewarm, fastTanh, slimmableSizesFile):
     path = 'getCurrentTestSection().getAbsolutePath()'
     nam = path + ' + "NeuralAmpModelerCore'
+    sizes = f' -DSLIMMABLE_SIZES=" + {path} + "{slimmableSizesFile}' if slimmableSizesFile else ""
     args = (f'"-w -O1 -ffp-contract=off -fvisibility=hidden -fvisibility-inlines-hidden -DINPUTS=1 -DOUTPUTS=1 -DBLOCK_SIZE=32 -DPREWARM={int (prewarm)} -DFAST_TANH={int (fastTanh)}'
-            f' -DMODEL=" + {path} + "{model}'
+            f' -DMODEL=" + {path} + "{model}{sizes}'
             f' -I" + {path} + " -I" + {nam} -I" + {nam}/NAM -I" + {nam}/Dependencies/eigen -I" + {nam}/Dependencies/nlohmann"')
     return f'{{ type: "cpp", overrideSource: {path} + "namTest.cpp", extraCompileArgs: {args}, linux: {{ extraLinkerArgs: "-lstdc++fs" }} }}'
 
 def generate():
     test = header
 
-    for name, model, prewarm, fastTanh, useFloat64 in cases:
+    for name, model, prewarm, fastTanh, useFloat64, *extras in cases:
+        extras = extras[0] if extras else {}
         caseDir = os.path.join (testDir, "tests", name)
         os.makedirs (caseDir, exist_ok = True)
         shutil.copyfile (os.path.join (testDir, "input.wav"), os.path.join (caseDir, "in.wav"))
@@ -125,10 +139,19 @@ def generate():
         if not fastTanh: args.append ("--exactTanh")
         if useFloat64:   args.append ("--useFloat64")
 
-        subprocess.run (args, check = True)
+        subprocess.run (args + extras.get ("args", []), check = True)
+
+        slimmableSizesFile = None
+
+        if "slimmableSizes" in extras:
+            slimmableSizesFile = f"tests/{name}/modelSize.json"
+
+            with open (os.path.join (testDir, slimmableSizesFile), "w") as f:
+                json.dump ([{ "frameOffset": frame, "event": size } for frame, size in extras["slimmableSizes"]], f, indent = 4)
+                f.write ("\n")
 
         options = f'frequency:48000, blockSize:32, samplesToRender:{samplesToRender}, subDir:"tests/{name}"'
-        test += f"\n## runScriptExcludingWindows ({{ {options}, engine: {namReference (model, prewarm, fastTanh)} }})\n"
+        test += f"\n## runScriptExcludingWindows ({{ {options}, engine: {namReference (model, prewarm, fastTanh, slimmableSizesFile)} }})\n"
         test += f'\n## runScript ({{ {options}, patch: "tests/{name}/patch/model.cmajorpatch", maxDiffDb: -90 }})\n'
 
     with open (os.path.join (testDir, "testLayers.cmajtest"), "w") as f:

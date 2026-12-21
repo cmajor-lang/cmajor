@@ -1,0 +1,14 @@
+[
+    {
+        "frameOffset": 3200,
+        "event": 0.0
+    },
+    {
+        "frameOffset": 6400,
+        "event": 1.0
+    },
+    {
+        "frameOffset": 9600,
+        "event": 0.25
+    }
+]

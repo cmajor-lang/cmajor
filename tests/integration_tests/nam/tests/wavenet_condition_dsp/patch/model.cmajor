@@ -56,33 +56,33 @@ graph ModelModel
 
     connection
     {
-        in -> cond_a1rechannel;
-        cond_a1rechannel -> cond_a1l1.in;
+        in -> cond_a1rechannel.in;
+        cond_a1rechannel.out -> cond_a1l1.in;
         in -> cond_a1l1.condition;
-        cond_a1l1.head -> cond_a1head;
+        cond_a1l1.head -> cond_a1head.in;
         cond_a1l1.out -> cond_a1l2.in;
         in -> cond_a1l2.condition;
-        cond_a1l2.head -> cond_a1head;
-        cond_a1l2.out -> cond_a2rechannel;
-        cond_a2rechannel -> cond_a2l1.in;
+        cond_a1l2.head -> cond_a1head.in;
+        cond_a1l2.out -> cond_a2rechannel.in;
+        cond_a2rechannel.out -> cond_a2l1.in;
         in -> cond_a2l1.condition;
-        cond_a2l1.head -> cond_a2head;
-        cond_a1head -> cond_a2head;
-        cond_a2head -> cond_headScale;
-        in -> a1rechannel;
-        a1rechannel -> a1l1.in;
-        cond_headScale -> a1l1.condition;
-        a1l1.head -> a1head;
+        cond_a2l1.head -> cond_a2head.in;
+        cond_a1head.out -> cond_a2head.in;
+        cond_a2head.out -> cond_headScale.in;
+        in -> a1rechannel.in;
+        a1rechannel.out -> a1l1.in;
+        cond_headScale.out -> a1l1.condition;
+        a1l1.head -> a1head.in;
         a1l1.out -> a1l2.in;
-        cond_headScale -> a1l2.condition;
-        a1l2.head -> a1head;
-        a1l2.out -> a2rechannel;
-        a2rechannel -> a2l1.in;
-        cond_headScale -> a2l1.condition;
-        a2l1.head -> a2head;
-        a1head -> a2head;
-        a2head -> headScale;
-        headScale -> out;
+        cond_headScale.out -> a1l2.condition;
+        a1l2.head -> a1head.in;
+        a1l2.out -> a2rechannel.in;
+        a2rechannel.out -> a2l1.in;
+        cond_headScale.out -> a2l1.condition;
+        a2l1.head -> a2head.in;
+        a1head.out -> a2head.in;
+        a2head.out -> headScale.in;
+        headScale.out -> out;
     }
 
     let cond_a1rechannelWeights = float[3] (0.06433976071902836f, -0.666643775832942f, -0.6586699350730849f);

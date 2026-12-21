@@ -48,20 +48,20 @@ graph ModelModel
 
     connection
     {
-        in -> a1rechannel;
-        a1rechannel -> a1l1.in;
+        in -> a1rechannel.in;
+        a1rechannel.out -> a1l1.in;
         in -> a1l1.condition;
-        a1l1.head -> a1head;
+        a1l1.head -> a1head.in;
         a1l1.out -> a1l2.in;
         in -> a1l2.condition;
-        a1l2.head -> a1head;
-        a1l2.out -> a2rechannel;
-        a2rechannel -> a2l1.in;
+        a1l2.head -> a1head.in;
+        a1l2.out -> a2rechannel.in;
+        a2rechannel.out -> a2l1.in;
         in -> a2l1.condition;
-        a2l1.head -> a2head;
-        a1head -> a2head;
-        a2head -> headScale;
-        headScale -> out;
+        a2l1.head -> a2head.in;
+        a1head.out -> a2head.in;
+        a2head.out -> headScale.in;
+        headScale.out -> out;
     }
 
     let a1rechannelWeights = float64[3] (-0.6180188059806824, 1.0314024686813354, -1.0111560821533203);

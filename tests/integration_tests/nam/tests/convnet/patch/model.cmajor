@@ -51,18 +51,18 @@ graph ModelModel
 
     connection
     {
-        in -> conv1;
-        conv1 -> activation1;
-        activation1 -> conv2;
-        conv2 -> activation2;
-        activation2 -> conv3;
-        conv3 -> activation3;
-        activation3 -> conv4;
-        conv4 -> activation4;
-        activation4 -> conv5;
-        conv5 -> activation5;
-        activation5 -> head;
-        head -> out;
+        in -> conv1.in;
+        conv1.out -> activation1.in;
+        activation1.out -> conv2.in;
+        conv2.out -> activation2.in;
+        activation2.out -> conv3.in;
+        conv3.out -> activation3.in;
+        activation3.out -> conv4.in;
+        conv4.out -> activation4.in;
+        activation4.out -> conv5.in;
+        conv5.out -> activation5.in;
+        activation5.out -> head.in;
+        head.out -> out;
     }
 
     let conv1Weights = float[12] (0.6596649f, -0.0838168f, -0.6965122f, 0.5812078f, 0.6212202f, 0.1162873f, 0.2426274f, -0.5884002f, 0.0532962f, -0.052638f, -0.0938372f, 0.0577545f);

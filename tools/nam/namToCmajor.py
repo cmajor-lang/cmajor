@@ -26,6 +26,10 @@ Supported architectures: LSTM, WaveNet (including condition_dsp, gating, FiLM, g
 convolutions, bottlenecks, 1x1s, the post-stack head, and slimmable WaveNets at full size),
 ConvNet, Linear, Sequential and SlimmableContainer.
 
+A SlimmableContainer (e.g. A2, whose submodels are A2-Lite and A2-Full) is normally converted at
+the size given by --slimmableSize. With --switchable, all of its submodels are converted, each as
+a graph of its own, and a generated processor runs the one chosen by a modelSize event.
+
 Prewarm: NAM runs silence through a model in Reset(), so that it starts from a settled
 state. For the convolutional models that state is each convolution's history being full of
 the (constant) input it sees during silence, so this script works out those values with a
@@ -133,32 +137,120 @@ def applyActivation (activation, x):
 
 
 #==============================================================================
+class GraphScope:
+    """The nodes, connections and constants of one generated graph."""
+
+    def __init__ (self):
+        self.nodes = []
+        self.connections = []
+        self.initialisers = []
+        self.usedNames = set()
+        self.nodeNames = set()
+        self.resettableNodes = []
+        self.switchNodes = []
+        self.hasLinear = False
+
+    def connectionLines (self):
+        # A node's main stream endpoints are named, as some processors also have a reset event
+        def endpoint (name, defaultEndpoint):
+            return name + defaultEndpoint if name in self.nodeNames else name
+
+        return [f"        {endpoint (s, '.out')} -> {endpoint (d, '.in')};" for s, d in self.connections]
+
 class Generator:
     def __init__ (self, elementType, options):
         self.elementType = elementType
         self.elementSuffix = "f" if elementType == "float" else ""
         self.options = options
         self.ioBlock = []
-        self.nodes = []
-        self.initialisers = []
-        self.connections = []
-        self.usedNames = set()
+        self.modelScope = GraphScope()
+        self.scope = self.modelScope
+        self.declarations = []
+        self.switchLabels = []
+        self.modelIsSwitch = False
 
     def newName (self, name):
-        assert name not in self.usedNames
-        self.usedNames.add (name)
+        assert name not in self.scope.usedNames
+        self.scope.usedNames.add (name)
         return name
 
     def addNode (self, name, processor, args):
-        self.nodes.append (f"        {name} = n::layer::{processor} ({', '.join (str (a) for a in args)});")
+        self.addNodeDeclaration (name, f"n::layer::{processor} ({', '.join (str (a) for a in args)})")
+
+        if processor in ("Conv1d", "WaveNetLayer", "Lstm"):
+            self.scope.resettableNodes.append (name)
+
+        if processor == "Linear":
+            self.scope.hasLinear = True
+
         return name
+
+    def addNodeDeclaration (self, name, declaration):
+        self.scope.nodes.append (f"        {name} = {declaration};")
+        self.scope.nodeNames.add (name)
 
     def connect (self, source, dest):
-        self.connections.append (f"        {source} -> {dest};")
+        self.scope.connections.append ((source, dest))
 
     def addInitialiser (self, name, data):
-        self.initialisers.append (f"    let {name} = {self.arrayType (data)} {self.arrayValue (data)};")
+        self.scope.initialisers.append (f"    let {name} = {self.arrayType (data)} {self.arrayValue (data)};")
         return name
+
+    def graphSource (self, name, ioBlock, scope):
+        lines = [f"graph {name}", "{"] + ioBlock + ["", f"    namespace n = nam ({self.elementType});", "",
+                 "    node", "    {"] + scope.nodes + ["    }", "", "    connection", "    {"] + scope.connectionLines() + ["    }"]
+
+        if scope.initialisers:
+            lines += [""] + scope.initialisers
+
+        return "\n".join (lines + ["}"])
+
+    def switchSource (self, name, submodels, maxValues, initial, inChannels, outChannels):
+        """A processor that owns the (node name, graph name) submodels as nodes, and runs the one
+           that maxValues and its modelSize event choose."""
+        last = len (submodels) - 1
+
+        def branches (body):
+            result = []
+
+            for i, (node, _) in enumerate (submodels):
+                keyword = "if" if i == 0 else "else if"
+                condition = f"{keyword} (active == {i})" if i < last else "else"
+                statements = [f"                {l}" for l in body (node)]
+
+                if len (statements) == 1:
+                    result += [f"            {condition}"] + statements
+                else:
+                    result += [f"            {condition}", "            {"] + statements + ["            }"]
+
+            return result
+
+        lines = [f"/// Runs one of the submodels of a NAM SlimmableContainer, chosen by modelSize: the first",
+                 f"/// whose max_value is above it, or else the last. A newly chosen submodel is reset to its",
+                 f"/// prewarmed state, as nam::container::ContainerModel::SetSlimmableSize() does.",
+                 f"processor {name}", "{",
+                 f"    input stream {self.elementType}<{inChannels}> in;",
+                 f"    output stream {self.elementType}<{outChannels}> out;",
+                 f"    input event float32 modelSize;", ""]
+
+        lines += [f"    node {node} = {graph};" for node, graph in submodels]
+        lines += ["", f"    int active = {initial}, requested = {initial};", "",
+                  "    event modelSize (float32 size)", "    {"]
+
+        for i in range (last):
+            lines.append (f"        {'if' if i == 0 else 'else if'} (size < {repr (float (maxValues[i]))}f) requested = {i};")
+
+        lines += [f"        else requested = {last};", "    }", "",
+                  "    void main()", "    {", "        loop", "        {",
+                  "            if (requested != active)", "            {",
+                  "                active = requested;", ""]
+
+        lines += ["    " + l for l in branches (lambda node: [f"{node}.reset <- void;"])]
+        lines += ["            }", ""]
+        lines += branches (lambda node: [f"{node}.in <- in;", f"{node}.advance();", f"out <- {node}.out;"])
+        lines += ["", "            advance();", "        }", "    }", "}"]
+
+        return "\n".join (lines)
 
     def arrayType (self, data):
         dimensions = []
@@ -535,7 +627,7 @@ def addWaveNet (gen, model, source, inputValue, prefix):
 
     # A slimmable WaveNet (nam::slimmable_wavenet) is a plain WaveNet at full size
     for layerArray in config["layers"]:
-        if "slimmable" in layerArray and gen.options.slimmableSize < 1.0:
+        if layerArray.get ("slimmable") and gen.options.slimmableSize < 1.0:
             raise ValueError ("Slimmable WaveNets can only be converted at full size so far")
 
     inChannels = config.get ("in_channels", 1)
@@ -727,11 +819,78 @@ def addSequential (gen, model, source, inputValue, prefix):
 
 def addSlimmableContainer (gen, model, source, inputValue, prefix):
     """nam::container::ContainerModel - runs one of its submodels, chosen by the slimmable size:
-       the first whose max_value is above it, or else the last."""
+       the first whose max_value is above it, or else the last. Normally only the chosen submodel
+       is converted; with --switchable they all are, and the size can be changed at run time."""
     submodels = model["config"]["submodels"]
+
+    if not submodels:
+        raise ValueError ("SlimmableContainer has no submodels")
+
+    maxValues = [s["max_value"] for s in submodels]
+
+    if any (b <= a for a, b in zip (maxValues, maxValues[1:])) or maxValues[-1] < 1.0:
+        raise ValueError ("SlimmableContainer submodels must be sorted by ascending max_value, with the last at least 1.0")
+
     size = gen.options.slimmableSize
-    chosen = next ((s for s in submodels if size < s["max_value"]), submodels[-1])
-    return addModel (gen, chosen["model"], source, inputValue, prefix)
+    chosen = next ((i for i, m in enumerate (maxValues) if size < m), len (submodels) - 1)
+
+    # A container nested in a switchable one's submodel keeps a fixed size
+    if not gen.options.switchable or len (submodels) == 1 or gen.scope is not gen.modelScope:
+        return addModel (gen, submodels[chosen]["model"], source, inputValue, prefix)
+
+    return addSwitchableContainer (gen, submodels, chosen, source, inputValue, prefix)
+
+def addSwitchableContainer (gen, submodels, chosen, source, inputValue, prefix):
+    """Makes each submodel a graph of its own, run by a generated processor that owns them as
+       nodes and advances only the one chosen by its modelSize event. Like
+       ContainerModel::SetSlimmableSize(), it resets a newly chosen submodel to its prewarmed state."""
+    labels = ["Lite", "Full"] if len (submodels) == 2 else [f"Size{i + 1}" for i in range (len (submodels))]
+    namePrefix = gen.options.name + "".join (p.capitalize() for p in prefix.split ("_"))
+    graphs, values, outChannels = [], [], None
+    firstDeclaration = len (gen.declarations)
+
+    # When the container is the whole model, the switch is the model, rather than a node in its graph
+    isWholeModel = source == "in" and prefix == ""
+
+    for submodel, label in zip (submodels, labels):
+        scope = GraphScope()
+        gen.scope = scope
+        output, channels, value = addModel (gen, submodel["model"], "in", inputValue, "")
+        gen.connect (output, "out")
+        gen.scope = gen.modelScope
+
+        if scope.hasLinear:
+            raise ValueError ("Linear models can't be used in a switchable SlimmableContainer, as they can't be reset")
+
+        if outChannels is not None and channels != outChannels:
+            raise ValueError ("The submodels of a SlimmableContainer have different numbers of output channels")
+
+        outChannels = channels
+        graphName = f"{namePrefix}{label}Model"
+        scope.connections += [("reset", f"{n}.reset") for n in scope.resettableNodes]
+
+        gen.declarations.append (gen.graphSource (graphName, [f"    input stream {gen.elementType}<{len (inputValue)}> in;",
+                                                              f"    output stream {gen.elementType}<{channels}> out;",
+                                                              "    input event void reset;"], scope))
+        graphs.append ((label.lower(), graphName))
+        values.append (value)
+
+    switchName = f"{namePrefix}Model" if isWholeModel else f"{namePrefix}Switch"
+    gen.declarations.insert (firstDeclaration, gen.switchSource (switchName, graphs, [s["max_value"] for s in submodels], chosen,
+                                                                 len (inputValue), outChannels))
+    gen.switchLabels.append ((labels, chosen))
+
+    if isWholeModel:
+        gen.modelIsSwitch = True
+        return "in", outChannels, values[chosen]
+
+    name = gen.newName (f"{prefix}slimmable")
+    gen.addNodeDeclaration (name, switchName)
+    gen.connect (source, name)
+    gen.connect ("modelSize", f"{name}.modelSize")
+    gen.modelScope.switchNodes.append (name)
+
+    return name, outChannels, values[chosen]
 
 
 architectures = {
@@ -765,7 +924,27 @@ def generate (model, options):
     gen.ioBlock.append (f"    input stream {gen.elementType}<{inChannels}> in;")
     gen.ioBlock.append (f"    output stream {gen.elementType}<{outChannels}> out;")
 
+    if options.switchable and not gen.switchLabels:
+        print ("Note: the model has no SlimmableContainer, so --switchable has no effect", file = sys.stderr)
+
     return gen
+
+def getParameters (gen, options):
+    """With switchable containers, the main graph has a modelSize parameter, and the model graph an input for it."""
+    if not gen.switchLabels:
+        return "", "", []
+
+    initial = options.slimmableSize
+    annotation = f'name: "Model Size", min: 0, max: 1, init: {initial}'
+
+    # A two-way switch is shown as a Lite/Full choice, whose values are 0 and 1
+    if all (len (labels) == 2 for labels, _ in gen.switchLabels):
+        initial = gen.switchLabels[0][1]
+        annotation = f'name: "Model Size", min: 0, max: 1, init: {initial}, text: "Lite|Full"'
+
+    return (f"    input event float32 modelSize [[ {annotation} ]];\n",
+            "        modelSize -> model.modelSize;\n",
+            ["    input event float32 modelSize;"])
 
 def getRateSuffix (model, options):
     """The model runs at the rate it was trained at, with its streams resampled to and from the host's rate"""
@@ -779,15 +958,21 @@ def getRateSuffix (model, options):
 def replacePlaceholders (text, gen, options, model):
     description = model.get ("metadata", {}).get ("name") or "Neural Amp Modeler model"
 
-    return text.replace ("{NODES}", "\n".join (gen.nodes)) \
-               .replace ("{RATE}", getRateSuffix (model, options)) \
+    parameters, parameterConnections, modelInputs = getParameters (gen, options)
+    declarations = gen.declarations
+
+    # The model graph, unless the model is a switchable container, whose switch processor is the model
+    if not gen.modelIsSwitch:
+        declarations = [gen.graphSource (f"{options.name}Model", gen.ioBlock + modelInputs, gen.modelScope)] + declarations
+
+    return text.replace ("{RATE}", getRateSuffix (model, options)) \
                .replace ("{NAME}", options.name) \
                .replace ("{DESCRIPTION}", description) \
                .replace ("{SOURCE}", os.path.basename (options.model)) \
-               .replace ("{ELEMENT_TYPE}", gen.elementType) \
                .replace ("{IOBLOCK}", "\n".join (gen.ioBlock)) \
-               .replace ("{CONNECTIONS}", "\n".join (gen.connections)) \
-               .replace ("{INITIALISERS}", "\n".join (gen.initialisers))
+               .replace ("{PARAMETERS}\n", parameters) \
+               .replace ("{PARAMETER_CONNECTIONS}\n", parameterConnections) \
+               .replace ("{DECLARATIONS}", "".join ("\n" + d + "\n" for d in declarations))
 
 def writePatch (gen, options, model):
     def loadTemplate (filename):
@@ -810,6 +995,10 @@ def writePatch (gen, options, model):
         f.write (loadTemplate ("model.cmajorpatch"))
 
 
+def parseSlimmableSize (text):
+    sizes = { "lite": 0.0, "full": 1.0 }
+    return sizes[text.lower()] if text.lower() in sizes else float (text)
+
 def main (argv):
     parser = argparse.ArgumentParser (description = "Generates a Cmajor patch from a Neural Amp Modeler (.nam) model. "
                                                     "If no output folder is given, the model's Cmajor graph is printed.")
@@ -820,7 +1009,12 @@ def main (argv):
                          help = "use exact tanh (and sigmoid in LSTMs), as NAM does without enable_fast_tanh(). By default, "
                                 "NAM's fast approximations are used, like the NAM plugin, and they're much faster in Cmajor")
     parser.add_argument ("--noPrewarm", dest = "prewarm", action = "store_false", help = "don't prewarm the model's state, as NAM does in Reset()")
-    parser.add_argument ("--slimmableSize", type = float, default = 1.0, help = "for slimmable models, the size (0 to 1) to convert, as NAM's SetSlimmableSize(); the default is the full model")
+    parser.add_argument ("--slimmableSize", type = parseSlimmableSize, default = 1.0,
+                         help = "for slimmable models, the size to convert: 0 to 1 as NAM's SetSlimmableSize(), or 'lite' (0) or 'full' (1, the default). "
+                                "With --switchable, the initial size")
+    parser.add_argument ("--switchable", action = "store_true",
+                         help = "convert every submodel of a SlimmableContainer (e.g. A2's Lite and Full), and add a modelSize "
+                                "parameter that chooses which one runs, at run time")
     parser.add_argument ("--useFloat64", action = "store_true", help = "generate a float64 model instead of float32")
     parser.add_argument ("--noResampling", dest = "resample", action = "store_false",
                          help = "run the model at the host's rate, rather than resampling to the rate it was trained at")

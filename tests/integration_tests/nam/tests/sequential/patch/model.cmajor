@@ -44,11 +44,11 @@ graph ModelModel
 
     connection
     {
-        in -> m1_linear;
-        m1_linear -> m2_lstm1;
-        m2_lstm1 -> m2_lstm2;
-        m2_lstm2 -> m2_head;
-        m2_head -> out;
+        in -> m1_linear.in;
+        m1_linear.out -> m2_lstm1.in;
+        m2_lstm1.out -> m2_lstm2.in;
+        m2_lstm2.out -> m2_head.in;
+        m2_head.out -> out;
     }
 
     let m1_linearWeights = float[33] (-0.0959936f, -0.082112f, 0.0414776f, 0.1331522f, 0.1270817f, -0.0674198f, 0.0818f, 0.0111277f, -0.0039282f, -0.0295274f, 0.0667447f, -0.0279082f, 0.0081064f, 0.003722f, -0.0031012f, 0.0007989f, -0.0072679f, 0.0041915f, 0.004422f, -0.0075438f, -0.0006005f, -0.0050538f, 0.0011395f, -0.0019315f, 0.001893f, 0.0006389f, -0.0016744f, 0.0008894f, -0.0023058f, 0.0006934f, -0.0003592f, -0.0005579f, -0.0137059f);

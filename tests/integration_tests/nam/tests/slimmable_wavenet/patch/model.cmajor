@@ -53,39 +53,39 @@ graph ModelModel
 
     connection
     {
-        in -> a1rechannel;
-        a1rechannel -> a1l1.in;
+        in -> a1rechannel.in;
+        a1rechannel.out -> a1l1.in;
         in -> a1l1.condition;
-        a1l1.head -> a1head;
+        a1l1.head -> a1head.in;
         a1l1.out -> a1l2.in;
         in -> a1l2.condition;
-        a1l2.head -> a1head;
+        a1l2.head -> a1head.in;
         a1l2.out -> a1l3.in;
         in -> a1l3.condition;
-        a1l3.head -> a1head;
+        a1l3.head -> a1head.in;
         a1l3.out -> a1l4.in;
         in -> a1l4.condition;
-        a1l4.head -> a1head;
+        a1l4.head -> a1head.in;
         a1l4.out -> a1l5.in;
         in -> a1l5.condition;
-        a1l5.head -> a1head;
+        a1l5.head -> a1head.in;
         a1l5.out -> a1l6.in;
         in -> a1l6.condition;
-        a1l6.head -> a1head;
+        a1l6.head -> a1head.in;
         a1l6.out -> a1l7.in;
         in -> a1l7.condition;
-        a1l7.head -> a1head;
+        a1l7.head -> a1head.in;
         a1l7.out -> a1l8.in;
         in -> a1l8.condition;
-        a1l8.head -> a1head;
+        a1l8.head -> a1head.in;
         a1l8.out -> a1l9.in;
         in -> a1l9.condition;
-        a1l9.head -> a1head;
+        a1l9.head -> a1head.in;
         a1l9.out -> a1l10.in;
         in -> a1l10.condition;
-        a1l10.head -> a1head;
-        a1head -> headScale;
-        headScale -> out;
+        a1l10.head -> a1head.in;
+        a1head.out -> headScale.in;
+        headScale.out -> out;
     }
 
     let a1rechannelWeights = float[3] (0.2788535969157675f, -0.9499784895546661f, -0.4499413632617615f);

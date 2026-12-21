@@ -16,6 +16,7 @@
 graph {NAME} [[ main ]]
 {
 {IOBLOCK}
+{PARAMETERS}
 
     node model = {NAME}Model{RATE};
 
@@ -23,24 +24,7 @@ graph {NAME} [[ main ]]
     {
         in -> model.in;
         model.out -> out;
+{PARAMETER_CONNECTIONS}
     }
 }
-
-graph {NAME}Model
-{
-{IOBLOCK}
-
-    namespace n = nam ({ELEMENT_TYPE});
-
-    node
-    {
-{NODES}
-    }
-
-    connection
-    {
-{CONNECTIONS}
-    }
-
-{INITIALISERS}
-}
+{DECLARATIONS}
