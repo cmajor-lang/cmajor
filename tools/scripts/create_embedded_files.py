@@ -91,7 +91,7 @@ def getFilesToEmbed (folder):
     filesToAdd = []
 
     for root, file in walkFolderInSortedOrder (folder):
-        path = os.path.relpath (os.path.join (root, file), folder)
+        path = os.path.relpath (os.path.join (root, file), folder).replace (os.sep, "/")
 
         if path.find (".DS_Store") < 0:
             with open (os.path.join (root, file), 'rb') as f:
