@@ -137,6 +137,10 @@ struct Allocator
 
     uint16_t nextVisitorNumber = 0;
     uint32_t visitorStackDepth = 0;
+
+    /// Incremented whenever any property of any object in this allocator changes, so that
+    /// a value derived from the AST can be cached until the next change.
+    uint64_t changeCount = 0;
 };
 
 static Allocator& getAllocator (Object&);

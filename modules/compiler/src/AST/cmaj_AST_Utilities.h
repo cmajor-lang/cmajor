@@ -113,6 +113,21 @@ template <typename ObjectOrContext>
     cmaj::throwError (messages);
 }
 
+/// Recursive code that walks the AST calls this before going deeper, so that a deeply
+/// nested program fails with an error rather than overflowing the stack.
+template <typename ObjectOrContext>
+static void checkStackSpace (const StackSpace& stackSpace, const ObjectOrContext& errorContext)
+{
+    if (stackSpace.hasLessThan (StackSpace::minimumForCompiler))
+        throwError (errorContext, Errors::outOfStackSpace());
+}
+
+template <typename ObjectOrContext>
+static void checkStackSpace (const ObjectOrContext& errorContext)
+{
+    checkStackSpace (StackSpace::forCurrentThread(), errorContext);
+}
+
 //==============================================================================
 enum PrintOptionFlags
 {
@@ -808,6 +823,7 @@ struct Dependencies
     std::vector<const VariableDeclaration*> stateVariables;
     std::vector<const Alias*> aliases;
     std::unordered_set<const Object*> visited;
+    const StackSpace& stackSpace = StackSpace::forCurrentThread();
 
     void addDependencies (const ProcessorBase& p)
     {
@@ -818,11 +834,24 @@ struct Dependencies
 
     void addDependencies (const Object& o)
     {
-        if (visited.find (std::addressof (o)) != visited.end())
+        if (! visited.insert (std::addressof (o)).second)
             return;
 
-        visited.insert (std::addressof (o));
+        addDirectDependencies (o);
 
+        // This reaches everything in the object's scope, so the objects it finds only need
+        // their direct dependencies adding, not another traversal of their own sub-objects
+        const_cast<AST::Object&> (o).visitObjectsInScope ([this] (Object& s)
+        {
+            checkStackSpace (stackSpace, s);
+
+            if (visited.insert (std::addressof (s)).second)
+                addDirectDependencies (s);
+        });
+    }
+
+    void addDirectDependencies (const Object& o)
+    {
         if (auto f = o.getAsFunction())
         {
             addIfNotAlreadyThere (functions, *f);
@@ -870,11 +899,6 @@ struct Dependencies
         {
             addDependencies (*cv->getResultType());
         }
-
-        const_cast<AST::Object&> (o).visitObjectsInScope ([this] (Object& s)
-        {
-            addDependencies (s);
-        });
     }
 
     template <typename Object>

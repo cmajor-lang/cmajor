@@ -1513,6 +1513,8 @@ namespace cmaj::validation
 
         static void checkStatementsInBlock (DuplicateNameChecker& nameChecker, AST::ScopeBlock& block)
         {
+            AST::checkStackSpace (block);
+
             for (auto& s : block.statements)
             {
                 auto& statement = s->getObjectRef();
@@ -1526,10 +1528,6 @@ namespace cmaj::validation
                     checkStatementsInBlock (nameChecker, *subBlock);
                     nameChecker.endScope();
                 }
-                else if (auto v = statement.getAsVariableDeclaration())
-                {
-                    nameChecker.emitWarningForShadowedVariable (v->name.get(), v->context);
-                }
                 else if (auto loop = statement.getAsLoopStatement())
                 {
                     if (! loop->label.get().empty())
@@ -1542,42 +1540,55 @@ namespace cmaj::validation
                         nameChecker.endScope();
                     }
                 }
-                else if (auto alias = statement.getAsAlias())
+                else
                 {
-                    nameChecker.checkAndAdd (alias->name.get(), alias->context);
+                    checkNonBlockStatement (nameChecker, statement, s != block.statements.front());
                 }
-                else if (AST::castToTypeBase (statement) != nullptr || statement.getAsStatement() == nullptr)
-                {
-                    throwError (statement, Errors::expectedStatement());
-                }
-                else if (auto value = statement.getAsValueBase())
-                {
-                    if (auto u = value->getAsUnaryOperator())
-                        throwError (statement, Errors::resultOfOperatorIsUnused (u->getSymbol()));
+            }
+        }
 
-                    if (auto b = value->getAsBinaryOperator())
-                        throwError (statement, Errors::resultOfOperatorIsUnused (b->getSymbol()));
+        CMAJ_NEVER_INLINE static void checkNonBlockStatement (DuplicateNameChecker& nameChecker, AST::Object& statement,
+                                                              bool isAfterFirstStatement)
+        {
+            if (auto v = statement.getAsVariableDeclaration())
+            {
+                nameChecker.emitWarningForShadowedVariable (v->name.get(), v->context);
+            }
+            else if (auto alias = statement.getAsAlias())
+            {
+                nameChecker.checkAndAdd (alias->name.get(), alias->context);
+            }
+            else if (AST::castToTypeBase (statement) != nullptr || statement.getAsStatement() == nullptr)
+            {
+                throwError (statement, Errors::expectedStatement());
+            }
+            else if (auto value = statement.getAsValueBase())
+            {
+                if (auto u = value->getAsUnaryOperator())
+                    throwError (statement, Errors::resultOfOperatorIsUnused (u->getSymbol()));
 
-                    if (value->getAsCast() != nullptr)
-                        throwError (statement, Errors::resultOfCastIsUnused());
+                if (auto b = value->getAsBinaryOperator())
+                    throwError (statement, Errors::resultOfOperatorIsUnused (b->getSymbol()));
 
-                    if (! (value->isFunctionCall() || value->isPreOrPostIncOrDec()))
-                        throwError (statement, Errors::expressionHasNoEffect());
-                }
-                else if (auto forwardBranch = statement.getAsForwardBranch())
-                {
-                    if (s != block.statements.front())
-                        throwError (statement, Errors::forwardBranchMustBeFirstStatement());
+                if (value->getAsCast() != nullptr)
+                    throwError (statement, Errors::resultOfCastIsUnused());
 
-                    auto& condition = getAsValueOrThrowError (forwardBranch->condition);
-
-                    if (! condition.getResultType()->isPrimitiveInt32())
-                        throwError (forwardBranch->condition, Errors::forwardBranchMustBeInt32());
-                }
-                else if (AST::castToSkippingReferences<AST::Namespace> (statement) != nullptr)
-                {
+                if (! (value->isFunctionCall() || value->isPreOrPostIncOrDec()))
                     throwError (statement, Errors::expressionHasNoEffect());
-                }
+            }
+            else if (auto forwardBranch = statement.getAsForwardBranch())
+            {
+                if (isAfterFirstStatement)
+                    throwError (statement, Errors::forwardBranchMustBeFirstStatement());
+
+                auto& condition = getAsValueOrThrowError (forwardBranch->condition);
+
+                if (! condition.getResultType()->isPrimitiveInt32())
+                    throwError (forwardBranch->condition, Errors::forwardBranchMustBeInt32());
+            }
+            else if (AST::castToSkippingReferences<AST::Namespace> (statement) != nullptr)
+            {
+                throwError (statement, Errors::expressionHasNoEffect());
             }
         }
 

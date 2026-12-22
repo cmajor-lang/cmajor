@@ -36,6 +36,14 @@
  #include <pthread.h>
 #endif
 
+/// Marks a function that recursive code calls, so that its stack frame isn't inlined
+/// into the frame used for every level of the recursion.
+#if defined (_MSC_VER) && ! defined (__clang__)
+ #define CMAJ_NEVER_INLINE  __declspec(noinline)
+#else
+ #define CMAJ_NEVER_INLINE  __attribute__((noinline))
+#endif
+
 namespace cmaj
 {
 
@@ -49,6 +57,17 @@ namespace cmaj
 struct StackSpace
 {
     StackSpace() : lowestAddress (findLowestStackAddress()) {}
+
+    /// Returns an object for the calling thread, whose bounds are only read once per thread.
+    static const StackSpace& forCurrentThread()
+    {
+        static thread_local StackSpace stackSpace;
+        return stackSpace;
+    }
+
+    /// The stack that recursive compiler code checks it has left before going deeper, which
+    /// leaves room to report an error, and for the work done between checks.
+    static constexpr size_t minimumForCompiler = 128 * 1024;
 
     /// Returns the number of bytes between the caller's stack frame and the end of the stack.
     size_t getRemaining() const

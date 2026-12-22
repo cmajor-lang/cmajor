@@ -37,6 +37,7 @@ struct Visitor
     {
         if (shouldVisitObject (o) && o.checkAndUpdateVisitorStatus (visitorDepth, visitorNumber))
         {
+            checkStackSpace (stackSpace, o);
             visitStack.push_back (std::addressof (o));
             o.invokeVisitorCallback (*this);
             visitStack.pop_back();
@@ -110,6 +111,7 @@ struct Visitor
     const uint32_t visitorDepth;
     const uint16_t visitorNumber;
     choc::SmallVector<Object*, 64> visitStack;
+    const StackSpace& stackSpace = StackSpace::forCurrentThread();
 };
 
 //==============================================================================

@@ -68,10 +68,9 @@ private:
     ptr<AST::ModuleBase> activeModule;
     const bool isParsingSystemModule, parsingComments;
     uint32_t nestingDepth = 0;
-    static constexpr uint32_t maxNestingDepth = 100;
+    static constexpr uint32_t maxNestingDepth = 200;
 
-    StackSpace stackSpace;
-    static constexpr size_t minStackSpaceRemaining = 128 * 1024;
+    const StackSpace& stackSpace = StackSpace::forCurrentThread();
 
     template <typename Type, typename... Args>
     Type& allocate (Args&&... args) const    { return allocator.allocate<Type> (std::forward<Args> (args)...); }
@@ -115,7 +114,7 @@ private:
 
     void checkStackSpace()
     {
-        if (stackSpace.hasLessThan (minStackSpaceRemaining))
+        if (stackSpace.hasLessThan (StackSpace::minimumForCompiler))
             throwError (Errors::outOfStackSpace());
     }
 
@@ -1784,43 +1783,21 @@ private:
 
             if (matchesAny (LexerToken::operator_minus, LexerToken::operator_logicalNot, LexerToken::operator_bitwiseNot))
             {
-                enterNestedOperator();
-
-                auto& unary = create<AST::UnaryOperator>();
-
-                if (matches (LexerToken::operator_minus))            unary.op = AST::UnaryOpTypeEnum::Enum::negate;
-                else if (matches (LexerToken::operator_logicalNot))  unary.op = AST::UnaryOpTypeEnum::Enum::logicalNot;
-                else                                                 unary.op = AST::UnaryOpTypeEnum::Enum::bitwiseNot;
-
-                pendingOperators.push_back ({ PendingOperator::Kind::unary, Precedence::unaryPrefix, {}, location, std::addressof (unary) });
-                skip();
+                pushPrefixOperator();
                 continue;
             }
 
             if (matches (LexerToken::operator_openParen))
             {
-                auto c = getContextAndSkip();
-
-                if (skipIf (LexerToken::operator_closeParen))
+                if (pushOpenParenOrEmptyList())
                 {
-                    pendingOperands.push_back (allocate<AST::ExpressionList> (c));
-                }
-                else
-                {
-                    enterNestedOperator();
-                    pendingOperators.push_back ({ PendingOperator::Kind::openParen, Precedence::none, {}, c.location, nullptr });
                     ++numOpenParens;
                     continue;
                 }
             }
-            else if (skipIf (LexerToken::operator_plusplus))
+            else if (matchesAny (LexerToken::operator_plusplus, LexerToken::operator_minusminus))
             {
-                pendingOperands.push_back (parsePreIncDec (true));
-                lastOperandWasPreIncDec = true;
-            }
-            else if (skipIf (LexerToken::operator_minusminus))
-            {
-                pendingOperands.push_back (parsePreIncDec (false));
+                pushPreIncDec();
                 lastOperandWasPreIncDec = true;
             }
             else
@@ -1834,19 +1811,9 @@ private:
             {
                 auto next = getBinaryOperatorToken();
 
-                // An exponent can only follow a ++ or -- operand if that operand is the right-hand
-                // side of another exponent, and then they're applied left-to-right
                 if (next.precedence == Precedence::exponent && lastOperandWasPreIncDec)
-                {
-                    while (isPendingOperatorOnTop (operatorBase, PendingOperator::Kind::unary))
-                        reducePendingOperator();
-
-                    if (isPendingOperatorOnTop (operatorBase, PendingOperator::Kind::binary)
-                         && pendingOperators.back().precedence == Precedence::exponent)
-                        reducePendingOperator();
-                    else
+                    if (! reduceForExponentAfterPreIncDec (operatorBase))
                         next.precedence = Precedence::none;
-                }
 
                 if (next.precedence != Precedence::none && (numOpenParens != 0 || next.precedence >= minPrecedence))
                 {
@@ -1864,22 +1831,83 @@ private:
                 if (numOpenParens == 0)
                     return popPendingOperand();
 
-                // Finish the innermost bracketed expression
-                auto& content = parseRestOfExpression (parseRestOfTernaryOperator (popPendingOperand()), true, true);
-                auto c = AST::ObjectContext { allocator, pendingOperators.back().location, nullptr };
-                pendingOperators.pop_back();
+                finishInnermostParenthesisedExpression();
                 --numOpenParens;
-                --nestingDepth;
                 lastOperandWasPreIncDec = false;
-
-                if (skipIf (LexerToken::operator_closeParen))
-                    pendingOperands.push_back (parseExpressionSuffixes (content));
-                else if (skipIf (LexerToken::operator_comma))
-                    pendingOperands.push_back (parseRestOfParenthesisedList (c, content));
-                else
-                    expectCloseParen();
             }
         }
+    }
+
+    // The operand parsing in parseOperators() can recurse, so everything else it does is kept
+    // out of its stack frame
+
+    CMAJ_NEVER_INLINE void pushPrefixOperator()
+    {
+        enterNestedOperator();
+
+        auto& unary = create<AST::UnaryOperator>();
+
+        if (matches (LexerToken::operator_minus))            unary.op = AST::UnaryOpTypeEnum::Enum::negate;
+        else if (matches (LexerToken::operator_logicalNot))  unary.op = AST::UnaryOpTypeEnum::Enum::logicalNot;
+        else                                                 unary.op = AST::UnaryOpTypeEnum::Enum::bitwiseNot;
+
+        pendingOperators.push_back ({ PendingOperator::Kind::unary, Precedence::unaryPrefix, {}, location, std::addressof (unary) });
+        skip();
+    }
+
+    /// Returns true if an open bracket was pushed, or false if it was an empty "()" list
+    CMAJ_NEVER_INLINE bool pushOpenParenOrEmptyList()
+    {
+        auto c = getContextAndSkip();
+
+        if (skipIf (LexerToken::operator_closeParen))
+        {
+            pendingOperands.push_back (allocate<AST::ExpressionList> (c));
+            return false;
+        }
+
+        enterNestedOperator();
+        pendingOperators.push_back ({ PendingOperator::Kind::openParen, Precedence::none, {}, c.location, nullptr });
+        return true;
+    }
+
+    CMAJ_NEVER_INLINE void pushPreIncDec()
+    {
+        bool isIncrement = matches (LexerToken::operator_plusplus);
+        skip();
+        pendingOperands.push_back (parsePreIncDec (isIncrement));
+    }
+
+    /// An exponent can only follow a ++ or -- operand if that operand is the right-hand
+    /// side of another exponent, and then they're applied left-to-right
+    CMAJ_NEVER_INLINE bool reduceForExponentAfterPreIncDec (size_t operatorBase)
+    {
+        while (isPendingOperatorOnTop (operatorBase, PendingOperator::Kind::unary))
+            reducePendingOperator();
+
+        if (isPendingOperatorOnTop (operatorBase, PendingOperator::Kind::binary)
+             && pendingOperators.back().precedence == Precedence::exponent)
+        {
+            reducePendingOperator();
+            return true;
+        }
+
+        return false;
+    }
+
+    CMAJ_NEVER_INLINE void finishInnermostParenthesisedExpression()
+    {
+        auto& content = parseRestOfExpression (parseRestOfTernaryOperator (popPendingOperand()), true, true);
+        auto c = AST::ObjectContext { allocator, pendingOperators.back().location, nullptr };
+        pendingOperators.pop_back();
+        --nestingDepth;
+
+        if (skipIf (LexerToken::operator_closeParen))
+            pendingOperands.push_back (parseExpressionSuffixes (content));
+        else if (skipIf (LexerToken::operator_comma))
+            pendingOperands.push_back (parseRestOfParenthesisedList (c, content));
+        else
+            expectCloseParen();
     }
 
     AST::Expression& parseTernaryOperator()
@@ -2181,35 +2209,39 @@ private:
 
     AST::Expression& parseVectorOrArrayTypeSuffixes (bool typesCanBeFollowedByIdentifier, bool isKnownToBeType, AST::Expression& outerType)
     {
-        auto startPos = getLexerPosition();
-        auto startContext = getContext();
-
-        if (skipIf (LexerToken::operator_lessThan))
-        {
-            AST::ObjectRefVector<AST::Expression> terms;
-
-            if (tryToParseChevronSuffixExpression (terms, isKnownToBeType))
-            {
-                if (skipIf (LexerToken::operator_greaterThan))
-                {
-                    if (matches (LexerToken::operator_lessThan))
-                        throwError (Errors::illegalTypeForVectorElement());
-
-                    auto& suffix = allocate<AST::ChevronedSuffix> (startContext);
-                    suffix.parent.setChildObject (outerType);
-
-                    for (auto& term : terms)
-                        suffix.terms.addChildObject (term);
-
-                    return parseArrayTypeSuffixes (typesCanBeFollowedByIdentifier, suffix);
-                }
-            }
-
-            setLexerPosition (startPos);
-            return outerType;
-        }
+        if (matches (LexerToken::operator_lessThan))
+            return parseChevronedSuffix (typesCanBeFollowedByIdentifier, isKnownToBeType, outerType);
 
         return parseArrayTypeSuffixes (typesCanBeFollowedByIdentifier, outerType);
+    }
+
+    CMAJ_NEVER_INLINE AST::Expression& parseChevronedSuffix (bool typesCanBeFollowedByIdentifier, bool isKnownToBeType, AST::Expression& outerType)
+    {
+        auto startPos = getLexerPosition();
+        auto startContext = getContext();
+        expect (LexerToken::operator_lessThan);
+
+        AST::ObjectRefVector<AST::Expression> terms;
+
+        if (tryToParseChevronSuffixExpression (terms, isKnownToBeType))
+        {
+            if (skipIf (LexerToken::operator_greaterThan))
+            {
+                if (matches (LexerToken::operator_lessThan))
+                    throwError (Errors::illegalTypeForVectorElement());
+
+                auto& suffix = allocate<AST::ChevronedSuffix> (startContext);
+                suffix.parent.setChildObject (outerType);
+
+                for (auto& term : terms)
+                    suffix.terms.addChildObject (term);
+
+                return parseArrayTypeSuffixes (typesCanBeFollowedByIdentifier, suffix);
+            }
+        }
+
+        setLexerPosition (startPos);
+        return outerType;
     }
 
     AST::Expression& parseArrayTypeSuffixes (bool typesCanBeFollowedByIdentifier, AST::Expression& outerType)
@@ -2221,24 +2253,27 @@ private:
             return parseArrayTypeSuffixes (typesCanBeFollowedByIdentifier, parseExpressionSuffixes (outerType));
 
         if (matches (LexerToken::operator_bitwiseAnd))
-        {
-            auto startPos = getLexerPosition();
-            skip();
-
-            if ((typesCanBeFollowedByIdentifier && matches (LexerToken::identifier))
-                 || matchesAny (LexerToken::operator_dot, LexerToken::operator_closeParen,
-                                LexerToken::operator_openBracket, LexerToken::operator_closeBracket,
-                                LexerToken::operator_semicolon, LexerToken::operator_question, LexerToken::operator_rightArrow,
-                                LexerToken::operator_comma, LexerToken::operator_openBrace, LexerToken::operator_closeBrace, LexerToken::eof))
-                return parseArrayTypeSuffixes (typesCanBeFollowedByIdentifier, createConstOrRef (outerType.context, outerType, false, true));
-
-            setLexerPosition (startPos);
-            return outerType;
-        }
+            return parseReferenceTypeSuffix (typesCanBeFollowedByIdentifier, outerType);
 
         if (matches (LexerToken::operator_dot))
             return parseDotOperator (outerType);
 
+        return outerType;
+    }
+
+    CMAJ_NEVER_INLINE AST::Expression& parseReferenceTypeSuffix (bool typesCanBeFollowedByIdentifier, AST::Expression& outerType)
+    {
+        auto startPos = getLexerPosition();
+        skip();
+
+        if ((typesCanBeFollowedByIdentifier && matches (LexerToken::identifier))
+             || matchesAny (LexerToken::operator_dot, LexerToken::operator_closeParen,
+                            LexerToken::operator_openBracket, LexerToken::operator_closeBracket,
+                            LexerToken::operator_semicolon, LexerToken::operator_question, LexerToken::operator_rightArrow,
+                            LexerToken::operator_comma, LexerToken::operator_openBrace, LexerToken::operator_closeBrace, LexerToken::eof))
+            return parseArrayTypeSuffixes (typesCanBeFollowedByIdentifier, createConstOrRef (outerType.context, outerType, false, true));
+
+        setLexerPosition (startPos);
         return outerType;
     }
 
@@ -2256,6 +2291,23 @@ private:
     }
 
     ptr<AST::Expression> tryToParseType (bool typesCanBeFollowedByIdentifier, bool isMandatoryType = false)
+    {
+        // An identifier can be a function being called, so this path can recurse through the call's
+        // arguments, and is kept separate from the larger frame needed for the other kinds of type
+        if (matches (LexerToken::identifier))
+        {
+            auto& type = parseVectorOrArrayTypeSuffixes (typesCanBeFollowedByIdentifier, typesCanBeFollowedByIdentifier || isMandatoryType, parseQualifiedIdentifier());
+
+            if (matchesAny (LexerToken::operator_dot, LexerToken::operator_openParen))
+                return parseExpressionSuffixes (type);
+
+            return type;
+        }
+
+        return tryToParseNonIdentifierType (typesCanBeFollowedByIdentifier);
+    }
+
+    CMAJ_NEVER_INLINE ptr<AST::Expression> tryToParseNonIdentifierType (bool typesCanBeFollowedByIdentifier)
     {
         auto c = getContext();
 
@@ -2282,16 +2334,6 @@ private:
                     throwError (c, Errors::tooManyConsts());
 
             return createConstOrRef (c, type, true, false);
-        }
-
-        if (matches (LexerToken::identifier))
-        {
-            auto& type = parseVectorOrArrayTypeSuffixes (typesCanBeFollowedByIdentifier, typesCanBeFollowedByIdentifier || isMandatoryType, parseQualifiedIdentifier());
-
-            if (matchesAny (LexerToken::operator_dot, LexerToken::operator_openParen))
-                return parseExpressionSuffixes (type);
-
-            return type;
         }
 
         if (matches (LexerToken::operator_openParen))

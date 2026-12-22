@@ -530,7 +530,7 @@ struct BinaryOperator  : public ValueBase
         sig << getSymbol() << lhs << rhs;
     }
 
-    auto getOperatorTypes() const
+    auto findOperatorTypes() const
     {
         if (auto v1 = castToValue (lhs))
             if (auto v2 = castToValue (rhs))
@@ -540,6 +540,22 @@ struct BinaryOperator  : public ValueBase
                             return TypeRules::getBinaryOperatorTypes (op, *t1, *t2);
 
         return TypeRules::BinaryOperatorTypes::invalid (*this);
+    }
+
+    auto getOperatorTypes() const
+    {
+        // Finding the types means finding the types of the whole sub-expression, so they're
+        // cached until anything in the AST changes
+        auto changeCount = context.allocator.changeCount;
+
+        if (cachedTypesChangeCount == changeCount)
+            return TypeRules::BinaryOperatorTypes { *cachedResultType, *cachedOperandType };
+
+        auto types = findOperatorTypes();
+        cachedResultType = std::addressof (types.resultType);
+        cachedOperandType = std::addressof (types.operandType);
+        cachedTypesChangeCount = changeCount;
+        return types;
     }
 
     ptr<const TypeBase> getResultType() const override
@@ -587,6 +603,23 @@ struct BinaryOperator  : public ValueBase
     }
 
     ptr<ConstantValueBase> constantFold() const override
+    {
+        // Folding means folding the whole sub-expression, so a failure is remembered
+        // until anything in the AST changes
+        auto changeCount = context.allocator.changeCount;
+
+        if (notConstantChangeCount == changeCount)
+            return {};
+
+        auto result = foldOperands();
+
+        if (result == nullptr)
+            notConstantChangeCount = changeCount;
+
+        return result;
+    }
+
+    ptr<ConstantValueBase> foldOperands() const
     {
         if (auto a = castToValue (lhs))
         {
@@ -1072,6 +1105,12 @@ struct BinaryOperator  : public ValueBase
 
     CMAJ_DECLARE_PROPERTIES(CMAJ_PROPERTIES)
     #undef CMAJ_PROPERTIES
+
+private:
+    mutable const TypeBase* cachedResultType = nullptr;
+    mutable const TypeBase* cachedOperandType = nullptr;
+    mutable uint64_t cachedTypesChangeCount = std::numeric_limits<uint64_t>::max();
+    mutable uint64_t notConstantChangeCount = std::numeric_limits<uint64_t>::max();
 };
 
 //==============================================================================

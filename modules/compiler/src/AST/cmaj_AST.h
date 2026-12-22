@@ -39,6 +39,7 @@
 #include "choc/audio/choc_SampleBufferUtilities.h"
 
 #include "../diagnostics/cmaj_ErrorList.h"
+#include "../utilities/cmaj_StackSpace.h"
 
 #include "../../../../include/cmajor/API/cmaj_Program.h"
 #include "../../../../include/cmajor/API/cmaj_Endpoints.h"

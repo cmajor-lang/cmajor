@@ -1193,6 +1193,7 @@ struct EndpointInfo
 
         std::string text;
         ParenStatus parenStatus = ParenStatus::notNeeded;
+        std::optional<AST::BinaryOpTypeEnum::Enum> binaryOperator;
     };
 
     //==============================================================================
@@ -1804,9 +1805,48 @@ struct EndpointInfo
         if (needsWrappingHelper (opType, opTypes.operandType))
             return createIntrinsicHelperCall (getWrappingHelperName (opType), opTypes.resultType, lhs, rhs);
 
-        return createReaderParensNeeded (lhs.getWithParensIfNeeded()
-                                         + " " + std::string (AST::BinaryOperator::getSymbolForOperator (opType))
-                                         + " " + rhs.getWithParensIfNeeded(), opTypes.resultType);
+        auto result = createReaderParensNeeded (getOperandText (lhs, opType, true)
+                                                 + " " + std::string (AST::BinaryOperator::getSymbolForOperator (opType))
+                                                 + " " + getOperandText (rhs, opType, false), opTypes.resultType);
+        result.expression->binaryOperator = opType;
+        return result;
+    }
+
+    /// Leaves out the parentheses around an operand that's another binary operator where
+    /// C++ precedence gives the same result without them and compilers don't warn about it,
+    /// so that the nesting depth of the C++ stays close to that of the original code
+    static std::string getOperandText (const ValueReader& operand, AST::BinaryOpTypeEnum::Enum parentOp, bool isLHS)
+    {
+        if (auto childOp = operand.expression->binaryOperator)
+            if (canOmitParentheses (*childOp, parentOp, isLHS))
+                return operand.getWithoutParens();
+
+        return operand.getWithParensIfNeeded();
+    }
+
+    static bool canOmitParentheses (AST::BinaryOpTypeEnum::Enum childOp, AST::BinaryOpTypeEnum::Enum parentOp, bool isLHS)
+    {
+        using Op = AST::BinaryOpTypeEnum::Enum;
+
+        auto isAdditive       = [] (Op op) { return op == Op::add || op == Op::subtract; };
+        auto isMultiplicative = [] (Op op) { return op == Op::multiply || op == Op::divide || op == Op::modulo; };
+
+        // e.g. a + b * c
+        if (isAdditive (parentOp) && isMultiplicative (childOp))
+            return true;
+
+        // These are left-associative, so (a - b) + c == a - b + c, but a - (b + c) needs its parentheses
+        if (isLHS)
+        {
+            if (isAdditive (parentOp))        return isAdditive (childOp);
+            if (isMultiplicative (parentOp))  return isMultiplicative (childOp);
+
+            return childOp == parentOp
+                    && (parentOp == Op::logicalAnd || parentOp == Op::logicalOr
+                         || parentOp == Op::bitwiseAnd || parentOp == Op::bitwiseOr || parentOp == Op::bitwiseXor);
+        }
+
+        return false;
     }
 
     ValueReader createTernaryOp (ValueReader condition, ValueReader trueValue, ValueReader falseValue)

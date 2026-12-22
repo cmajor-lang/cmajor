@@ -99,6 +99,9 @@ struct Property
     Allocator& getAllocator() const     { return AST::getAllocator (owner); }
     StringPool& getStringPool() const   { return getAllocator().strings.stringPool; }
 
+    /// Every method that changes a property's value must call this.
+    void noteChange() const             { ++getAllocator().changeCount; }
+
     Object& owner;
 };
 
@@ -129,7 +132,7 @@ struct StringProperty   : public Property
     static constexpr uint8_t typeID = 1;
     static constexpr bool isObjectProperty = false;
 
-    void reset() override                                               { value = {}; }
+    void reset() override                                               { value = {}; noteChange(); }
     bool hasDefaultValue() const override                               { return value.empty(); }
     bool isPrimitive() const override                                   { return true; }
     std::string_view getPropertyType() const override                   { return "string"; }
@@ -147,7 +150,7 @@ struct StringProperty   : public Property
     bool operator!= (std::string_view nameToMatch) const                { return value.get() != nameToMatch; }
 
     PooledString get() const                                            { return value; }
-    void set (PooledString newValue)                                    { value = newValue; }
+    void set (PooledString newValue)                                    { value = newValue; noteChange(); }
 
     operator PooledString() const                                       { return get(); }
     StringProperty& operator= (PooledString newValue)                   { set (newValue); return *this; }
@@ -155,7 +158,7 @@ struct StringProperty   : public Property
 
     Property& allocateEmptyCopy (Object& o) const override              { return AST::getAllocator (o).allocate<StringProperty> (o); }
     Property& createClone (Object& o) const override                    { auto& a = AST::getAllocator (o); return a.allocate<StringProperty> (o, a.strings.stringPool.get (value.get())); }
-    void deepCopy (const Property& source, RemappedObjects&) override   { auto s = source.getAsStringProperty(); CMAJ_ASSERT (s != nullptr); value = s->value; }
+    void deepCopy (const Property& source, RemappedObjects&) override   { auto s = source.getAsStringProperty(); CMAJ_ASSERT (s != nullptr); value = s->value; noteChange(); }
     choc::value::Value toSyntaxTree (const SyntaxTreeOptions&) override { return choc::value::createString (value); }
 
     bool isIdentical (const Property& other) const override
@@ -178,7 +181,7 @@ struct IntegerProperty   : public Property
     static constexpr uint8_t typeID = 2;
     static constexpr bool isObjectProperty = false;
 
-    void reset() override                                                   { value = {}; }
+    void reset() override                                                   { value = {}; noteChange(); }
     bool hasDefaultValue() const override                                   { return value == 0; }
     bool isPrimitive() const override                                       { return true; }
     std::string_view getPropertyType() const override                       { return "int"; }
@@ -189,14 +192,14 @@ struct IntegerProperty   : public Property
     void visitObjects (Visitor&) override                                   {}
 
     int64_t get() const                                                     { return value; }
-    void set (int64_t newValue)                                             { value = newValue; }
+    void set (int64_t newValue)                                             { value = newValue; noteChange(); }
 
     operator int64_t() const                                                { return get(); }
     IntegerProperty& operator= (int64_t newValue)                           { set (newValue); return *this; }
 
     Property& allocateEmptyCopy (Object& o) const override                  { return AST::getAllocator (o).allocate<IntegerProperty> (o); }
     Property& createClone (Object& o) const override                        { return AST::getAllocator (o).allocate<IntegerProperty> (o, value); }
-    void deepCopy (const Property& source, RemappedObjects&) override       { auto s = source.getAsIntegerProperty(); CMAJ_ASSERT (s != nullptr); value = s->value; }
+    void deepCopy (const Property& source, RemappedObjects&) override       { auto s = source.getAsIntegerProperty(); CMAJ_ASSERT (s != nullptr); value = s->value; noteChange(); }
     choc::value::Value toSyntaxTree (const SyntaxTreeOptions&) override     { return choc::value::createInt64 (value); }
 
     bool isIdentical (const Property& other) const override
@@ -219,7 +222,7 @@ struct FloatProperty   : public Property
     static constexpr uint8_t typeID = 3;
     static constexpr bool isObjectProperty = false;
 
-    void reset() override                                               { value = {}; }
+    void reset() override                                               { value = {}; noteChange(); }
     bool hasDefaultValue() const override                               { return value == 0; }
     bool isPrimitive() const override                                   { return true; }
     std::string_view getPropertyType() const override                   { return "float"; }
@@ -230,14 +233,14 @@ struct FloatProperty   : public Property
     void visitObjects (Visitor&) override                               {}
 
     double get() const                                                  { return value; }
-    void set (double newValue)                                          { value = newValue; }
+    void set (double newValue)                                          { value = newValue; noteChange(); }
 
     operator double() const                                             { return get(); }
     FloatProperty& operator= (double newValue)                          { set (newValue); return *this; }
 
     Property& allocateEmptyCopy (Object& o) const override              { return AST::getAllocator (o).allocate<FloatProperty> (o); }
     Property& createClone (Object& o) const override                    { return AST::getAllocator (o).allocate<FloatProperty> (o, value); }
-    void deepCopy (const Property& source, RemappedObjects&) override   { auto s = source.getAsFloatProperty(); CMAJ_ASSERT (s != nullptr); value = s->value; }
+    void deepCopy (const Property& source, RemappedObjects&) override   { auto s = source.getAsFloatProperty(); CMAJ_ASSERT (s != nullptr); value = s->value; noteChange(); }
     choc::value::Value toSyntaxTree (const SyntaxTreeOptions&) override { return choc::value::createFloat64 (value); }
 
     bool isIdentical (const Property& other) const override
@@ -260,7 +263,7 @@ struct BoolProperty   : public Property
     static constexpr uint8_t typeID = 4;
     static constexpr bool isObjectProperty = false;
 
-    void reset() override                                               { value = {}; }
+    void reset() override                                               { value = {}; noteChange(); }
     bool hasDefaultValue() const override                               { return ! value; }
     bool isPrimitive() const override                                   { return true; }
     std::string_view getPropertyType() const override                   { return "bool"; }
@@ -271,14 +274,14 @@ struct BoolProperty   : public Property
     void visitObjects (Visitor&) override                               {}
 
     bool get() const                                                    { return value; }
-    void set (bool newValue)                                            { value = newValue; }
+    void set (bool newValue)                                            { value = newValue; noteChange(); }
 
     operator bool() const                                               { return get(); }
     BoolProperty& operator= (bool newValue)                             { set (newValue); return *this; }
 
     Property& allocateEmptyCopy (Object& o) const override              { return AST::getAllocator (o).allocate<BoolProperty> (o); }
     Property& createClone (Object& o) const override                    { return AST::getAllocator (o).allocate<BoolProperty> (o, value); }
-    void deepCopy (const Property& source, RemappedObjects&) override   { auto s = source.getAsBoolProperty(); CMAJ_ASSERT (s != nullptr); value = s->value; }
+    void deepCopy (const Property& source, RemappedObjects&) override   { auto s = source.getAsBoolProperty(); CMAJ_ASSERT (s != nullptr); value = s->value; noteChange(); }
     choc::value::Value toSyntaxTree (const SyntaxTreeOptions&) override { return choc::value::createBool (value); }
 
     bool isIdentical (const Property& other) const override
@@ -301,7 +304,7 @@ struct EnumProperty   : public Property
     static constexpr uint8_t typeID = 5;
     static constexpr bool isObjectProperty = false;
 
-    void reset() override                                               { value = 0; }
+    void reset() override                                               { value = 0; noteChange(); }
     bool hasDefaultValue() const override                               { return false; }
     bool isPrimitive() const override                                   { return true; }
     std::string_view getPropertyType() const override                   { return "enum"; }
@@ -312,7 +315,7 @@ struct EnumProperty   : public Property
     void visitObjects (Visitor&) override                               {}
 
     int getID() const                                   { return value; }
-    void setID (int newValue)                           { CMAJ_ASSERT (getEnumList().isValidID (newValue)); value = newValue; }
+    void setID (int newValue)                           { CMAJ_ASSERT (getEnumList().isValidID (newValue)); value = newValue; noteChange(); }
 
     void set (std::string_view name)                    { setID (getEnumList().getID (name)); }
     PooledString getEnumString() const                  { return getStringPool().get (getEnumList().getNameForID (value)); }
@@ -322,6 +325,7 @@ struct EnumProperty   : public Property
         auto s = source.getAsEnumProperty();
         CMAJ_ASSERT (s != nullptr && getEnumList().items == s->getEnumList().items);
         value = s->value;
+        noteChange();
     }
 
     choc::value::Value toSyntaxTree (const SyntaxTreeOptions&) override  { return choc::value::createString (getEnumString()); }
@@ -448,6 +452,7 @@ struct ObjectProperty   : public Property
     {
         referencedObject = const_cast<Object*> (std::addressof (newObject));
         referencedObject->addReferrer (*this);
+        noteChange();
     }
 
     bool referTo (ptr<const Object> newChild)
@@ -487,6 +492,7 @@ struct ObjectProperty   : public Property
         {
             referencedObject->removeReferrer (*this);
             referencedObject = nullptr;
+            noteChange();
         }
     }
 
@@ -519,6 +525,7 @@ struct ObjectProperty   : public Property
                 CMAJ_ASSERT (newObject->second != nullptr);
                 referencedObject = newObject->second;
                 referencedObject->addReferrer (*this);
+                noteChange();
             }
 
             if (isParentOfObject())
@@ -676,6 +683,7 @@ struct ListProperty   : public Property
             p->reset();
 
         list.clear();
+        noteChange();
     }
 
     const std::vector<ref<Property>>& get() const         { return list; }
@@ -770,6 +778,7 @@ struct ListProperty   : public Property
 
         reset();
         list = std::vector<ref<Property>> (newList.begin(), newList.end());
+        noteChange();
     }
 
     bool empty() const                          { return list.empty(); }
@@ -785,12 +794,15 @@ struct ListProperty   : public Property
             list.push_back (p);
         else
             list.insert (list.begin() + insertIndex, p);
+
+        noteChange();
     }
 
     void set (Property& p, size_t index)
     {
         CMAJ_ASSERT (index < list.size());
         list[index] = p;
+        noteChange();
     }
 
     void addReference (const Object& o, int insertIndex = -1)           { auto& p = getAllocator().allocate<ChildObject> (owner); p.referTo (o); add (p, insertIndex); }
@@ -814,6 +826,8 @@ struct ListProperty   : public Property
         }
 
         sourceList.list.clear(); // must not call reset() on the source, as we have all its items now
+        noteChange();
+        sourceList.noteChange();
     }
 
     void remove (size_t index)
@@ -821,6 +835,7 @@ struct ListProperty   : public Property
         CMAJ_ASSERT (index < list.size());
         list[index]->reset();
         list.erase (list.begin() + static_cast<decltype(list)::difference_type> (index));
+        noteChange();
     }
 
     void remove (size_t start, size_t end)
@@ -917,6 +932,8 @@ struct ListProperty   : public Property
                 list.back()->deepCopy (p, remappedObjects);
             }
         }
+
+        noteChange();
     }
 
     void updateObjectMappings (RemappedObjects& objectMap) override

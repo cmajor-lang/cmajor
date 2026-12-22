@@ -201,6 +201,7 @@ private:
     };
 
     std::vector<UnresolvedBreak> unresolvedBreaks;
+    const StackSpace& stackSpace = StackSpace::forCurrentThread();
 
     //==============================================================================
     void setVariableNeedsAddress (const AST::VariableDeclaration& v)
@@ -300,6 +301,8 @@ private:
 
     void emitStatementInstructions (const AST::Object& statement)
     {
+        AST::checkStackSpace (stackSpace, statement);
+
         if (auto b = statement.getAsScopeBlock())           return emitBlock (*b);
         if (auto l = statement.getAsLoopStatement())        return emitLoop (*l);
         if (auto v = statement.getAsVariableDeclaration())  return emitVariableInitialisation (*v);
@@ -689,6 +692,8 @@ private:
 
     ValueReader createValueReader (const AST::Object& value)
     {
+        AST::checkStackSpace (stackSpace, value);
+
         if (auto c = value.getAsConstantValueBase())    return createConstantReader (*c);
         if (auto c = value.getAsCast())                 return createCast (*c);
         if (auto c = value.getAsFunctionCall())         return createFunctionCall (*c);
