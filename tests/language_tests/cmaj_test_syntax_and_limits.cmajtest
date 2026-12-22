@@ -11,7 +11,6 @@
 //  This code may be used under either a GPLv3 or commercial
 //  license: see LICENSE.md for more details.
 
-
 ## expectError ("8:1: error: Import statements can only be declared at the start of a namespace")
 
 processor P
@@ -2644,7 +2643,7 @@ processor Child
 }
 
 
-## expectError ("15:93: error: Code nesting is too deep")
+## expectError ("15:105: error: Code nesting is too deep")
 
 bool statementNestingTooDeep()
 {
@@ -2698,7 +2697,7 @@ bool mixedNestingTooDeep()
 }
 
 
-## expectError ("8:87: error: Code nesting is too deep")
+## expectError ("8:119: error: Code nesting is too deep")
 
 processor DeepNestingTest [[ main ]]
 {
@@ -2710,6 +2709,24 @@ processor DeepNestingTest [[ main ]]
         advance();
     }
 }
+
+## testFunction()
+
+int deeplyNestedBrackets (int x)
+{
+    return (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * (1 + x * x)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))));
+}
+
+int deeplyNestedNegation (int x)
+{
+    return -(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(-(x)))))))))))))))))))))))))))))))))))))))))))));
+}
+
+bool test1()  { return deeplyNestedBrackets (1) == 96; }
+bool test2()  { return deeplyNestedBrackets (0) == 1; }
+bool test3()  { return deeplyNestedNegation (3) == -3; }
+
+## expectErrorInSource ("namespace n { ".repeat (1000000) + "}".repeat (1000000), /error: Out of stack space/);
 
 ## expectError ("9:12: error: Illegal vector size")
 

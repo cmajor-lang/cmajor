@@ -285,6 +285,11 @@ function testProcessor (expectedResult, options)
 
     ## expectError ("2:11: error: Array elements cannot be references")
 
+    The expected error can also be a regular expression, which only has to match
+    part of the error, e.g.
+
+    ## expectError (/error: Ran out of stack space/)
+
     If you perform this test with no arguments, i.e:
 
     ## expectError
@@ -296,13 +301,40 @@ function testProcessor (expectedResult, options)
 function expectError (expectedError, options)
 {
     let testSection = getCurrentTestSection();
+    checkCompileError (testSection, testSection.source, expectedError, options, true);
+}
 
+/*  Like expectError, but compiles the code that is passed in rather than the block
+    from the test file, so that a custom test function can generate the code, e.g.
+
+    function expectErrorInRepeatedCode (code, count, expectedError)
+    {
+        expectErrorInSource (code.repeat (count), expectedError);
+    }
+
+    ## expectErrorInRepeatedCode ("int a; ", 10, /error: /)
+*/
+function expectErrorInSource (source, expectedError, options)
+{
+    checkCompileError (getCurrentTestSection(), source, expectedError, options, false);
+}
+
+function compileErrorMatches (errorLine, expectedError)
+{
+    if (expectedError instanceof RegExp)
+        return expectedError.test (errorLine);
+
+    return errorLine == expectedError;
+}
+
+function checkCompileError (testSection, source, expectedError, options, canUpdateTestHeader)
+{
     let sourceToCompile;
 
     if (options != null && options.doNotWrapInTestNamespace)
-        sourceToCompile = testSection.source + testSection.globalSource;
+        sourceToCompile = source + testSection.globalSource;
     else
-        sourceToCompile = "namespace tests { " + testSection.source + " }\n"
+        sourceToCompile = "namespace tests { " + source + " }\n"
                             + "processor TestProcessor { output stream float32 out; void main() { advance(); } }\n"
                             + testSection.globalSource;
 
@@ -330,6 +362,13 @@ function expectError (expectedError, options)
 
     if (expectedError == null || expectedError.length == 0)
     {
+        if (! canUpdateTestHeader)
+        {
+            testSection.reportFail ("No expected error was given");
+            testSection.logMessage ("Got       " + newErrorLine);
+            return;
+        }
+
         testSection.reportSuccess();
         testSection.logMessage ("Updating error text to '" + newErrorLine + "'");
 
@@ -338,7 +377,7 @@ function expectError (expectedError, options)
         else
             testSection.updateTestHeader ("## expectError (\"" + newErrorLine.replace (/\"/g, "\\\"") + "\", " + JSON.stringify (options) + ")");
     }
-    else if (newErrorLine == expectedError)
+    else if (compileErrorMatches (newErrorLine, expectedError))
     {
         testSection.reportSuccess();
     }

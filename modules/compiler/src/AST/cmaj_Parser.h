@@ -16,6 +16,8 @@
 //  EXPRESSED OR IMPLIED, INCLUDING MERCHANTABILITY AND FITNESS FOR PURPOSE, ARE
 //  DISCLAIMED.
 
+#include "../utilities/cmaj_StackSpace.h"
+
 namespace cmaj
 {
 
@@ -68,6 +70,9 @@ private:
     uint32_t nestingDepth = 0;
     static constexpr uint32_t maxNestingDepth = 100;
 
+    StackSpace stackSpace;
+    static constexpr size_t minStackSpaceRemaining = 128 * 1024;
+
     template <typename Type, typename... Args>
     Type& allocate (Args&&... args) const    { return allocator.allocate<Type> (std::forward<Args> (args)...); }
 
@@ -91,10 +96,12 @@ private:
     {
         NestingChecker (Parser* p) : parser (p)
         {
-            parser->nestingDepth++;
-
-            if (parser->nestingDepth >= parser->maxNestingDepth)
+            // check before incrementing, as the destructor won't run if this throws
+            if (parser->nestingDepth + 1 >= parser->maxNestingDepth)
                 parser->throwError (Errors::nestingTooDeep());
+
+            parser->checkStackSpace();
+            parser->nestingDepth++;
         }
 
         ~NestingChecker()
@@ -105,6 +112,12 @@ private:
     private:
         Parser* parser;
     };
+
+    void checkStackSpace()
+    {
+        if (stackSpace.hasLessThan (minStackSpaceRemaining))
+            throwError (Errors::outOfStackSpace());
+    }
 
     //==============================================================================
     template <typename Object> Object& matchEndOfStatement (Object& o)  { expectSemicolon();  return o; }
@@ -228,6 +241,8 @@ private:
     bool parseModule (AST::ModuleBase& parentModule, const AST::ObjectContext& declContext,
                       ptr<AST::Comment> comment, const NewModuleAddedCallback& moduleAddedCallback)
     {
+        checkStackSpace();
+
         auto originalContext = getContext();
         auto name = readPooledIdentifier();
 
@@ -1483,8 +1498,11 @@ private:
     {
         NestingChecker checker (this);
 
-        auto& lhs = parseTernaryOperator();
+        return parseRestOfExpression (parseTernaryOperator(), giveErrorOnTrailingAssignment, giveErrorOnTrailingLeftArrow);
+    }
 
+    AST::Expression& parseRestOfExpression (AST::Expression& lhs, bool giveErrorOnTrailingAssignment, bool giveErrorOnTrailingLeftArrow)
+    {
         if (matches (LexerToken::operator_plusEquals))                 return parseInPlaceOperator (giveErrorOnTrailingAssignment, lhs, AST::BinaryOpTypeEnum::Enum::add);
         if (matches (LexerToken::operator_minusEquals))                return parseInPlaceOperator (giveErrorOnTrailingAssignment, lhs, AST::BinaryOpTypeEnum::Enum::subtract);
         if (matches (LexerToken::operator_timesEquals))                return parseInPlaceOperator (giveErrorOnTrailingAssignment, lhs, AST::BinaryOpTypeEnum::Enum::multiply);
@@ -1525,11 +1543,11 @@ private:
         try
         {
             DiagnosticMessageHandler handler;
-            terms.push_back (parseShiftOperator());
+            terms.push_back (parseOperators (Precedence::shift));
 
             if (supportMultipleTerms)
                 while (skipIf (LexerToken::operator_comma))
-                    terms.push_back (parseShiftOperator());
+                    terms.push_back (parseOperators (Precedence::shift));
 
             return true;
         }
@@ -1550,29 +1568,30 @@ private:
             return parseSuffixes ? parseExpressionSuffixes (e) : e;
 
         if (skipIf (LexerToken::operator_comma))
-        {
-            auto& list = allocate<AST::ExpressionList> (c);
-            list.items.addChildObject (e);
-
-            for (;;)
-            {
-                list.items.addChildObject (parseExpression());
-
-                if (list.size() > AST::maxInitialiserListLength)
-                    throwError (e, Errors::initialiserListTooLong());
-
-                if (skipIf (LexerToken::operator_comma))
-                    continue;
-
-                expectCloseParen();
-                break;
-            }
-
-            return list;
-        }
+            return parseRestOfParenthesisedList (c, e);
 
         expectCloseParen();
         return e;
+    }
+
+    AST::ExpressionList& parseRestOfParenthesisedList (const AST::ObjectContext& c, AST::Expression& firstItem)
+    {
+        auto& list = allocate<AST::ExpressionList> (c);
+        list.items.addChildObject (firstItem);
+
+        for (;;)
+        {
+            list.items.addChildObject (parseExpression());
+
+            if (list.size() > AST::maxInitialiserListLength)
+                throwError (firstItem, Errors::initialiserListTooLong());
+
+            if (skipIf (LexerToken::operator_comma))
+                continue;
+
+            expectCloseParen();
+            return list;
+        }
     }
 
     template <typename ObjectType, typename ValueType>
@@ -1584,6 +1603,8 @@ private:
 
     AST::Expression& parseFactor()
     {
+        checkStackSpace();
+
         if (matches (LexerToken::operator_openParen))   return parseParenthesisedExpression (getContextAndSkip(), true);
         if (matches (LexerToken::literalInt32))         return createLiteral<AST::ConstantInt32> (static_cast<int32_t> (currentIntLiteral));
         if (matches (LexerToken::literalInt64))         return createLiteral<AST::ConstantInt64> (static_cast<int64_t> (currentIntLiteral));
@@ -1602,202 +1623,278 @@ private:
         return parseExpressionSuffixes (parseQualifiedIdentifier());
     }
 
-    AST::Expression& parseExponent()
+    //==============================================================================
+    // Binary operators, prefix unary operators and bracketed sub-expressions are parsed by
+    // a single loop that keeps its pending operators and operands on explicit stacks, so
+    // that deeply nested brackets don't need a deep call stack.
+    enum class Precedence
     {
-        for (ref<AST::Expression> e = parseFactor();;)
-        {
-            if (! matches (LexerToken::operator_exponent))
-                return e;
+        none,
+        logicalOr,
+        logicalAnd,
+        bitwiseOr,
+        bitwiseXor,
+        bitwiseAnd,
+        equality,
+        comparison,
+        shift,
+        additive,
+        multiplicative,
+        unaryPrefix,
+        exponent
+    };
 
-            auto c = getContextAndSkip();
-            e = AST::createBinaryOp (c, AST::BinaryOpTypeEnum::Enum::exponent, e, parseUnary());
+    struct BinaryOperatorToken
+    {
+        AST::BinaryOpTypeEnum::Enum op;
+        Precedence precedence;
+        bool skipToken = true;
+    };
+
+    struct PendingOperator
+    {
+        enum class Kind  { binary, unary, openParen };
+
+        Kind kind;
+        Precedence precedence;
+        AST::BinaryOpTypeEnum::Enum binaryOp;
+        CodeLocation location;
+        AST::UnaryOperator* unaryOp;
+    };
+
+    std::vector<PendingOperator> pendingOperators;
+    std::vector<ref<AST::Expression>> pendingOperands;
+
+    BinaryOperatorToken getBinaryOperatorToken() const
+    {
+        using Op = AST::BinaryOpTypeEnum::Enum;
+
+        if (matches (LexerToken::operator_exponent))                    return { Op::exponent,           Precedence::exponent };
+        if (matches (LexerToken::operator_times))                       return { Op::multiply,           Precedence::multiplicative };
+        if (matches (LexerToken::operator_divide))                      return { Op::divide,             Precedence::multiplicative };
+        if (matches (LexerToken::operator_modulo))                      return { Op::modulo,             Precedence::multiplicative };
+        if (matches (LexerToken::operator_plus))                        return { Op::add,                Precedence::additive };
+        if (matches (LexerToken::operator_minus))                       return { Op::subtract,           Precedence::additive };
+
+        // Deal with a minus sign that has a space before but not after it, e.g. (a -2)
+        if ((currentIntLiteral < 0 && matchesAny (LexerToken::literalInt32, LexerToken::literalInt64))
+             || (currentDoubleLiteral < 0 && matchesAny (LexerToken::literalFloat32, LexerToken::literalFloat64,
+                                                         LexerToken::literalImag32, LexerToken::literalImag64)))
+            return { Op::add, Precedence::additive, false };
+
+        if (matches (LexerToken::operator_leftShift))                   return { Op::leftShift,          Precedence::shift };
+        if (matches (LexerToken::operator_rightShift))                  return { Op::rightShift,         Precedence::shift };
+        if (matches (LexerToken::operator_rightShiftUnsigned))          return { Op::rightShiftUnsigned, Precedence::shift };
+        if (matches (LexerToken::operator_lessThan))                    return { Op::lessThan,           Precedence::comparison };
+        if (matches (LexerToken::operator_lessThanOrEqual))             return { Op::lessThanOrEqual,    Precedence::comparison };
+        if (matches (LexerToken::operator_greaterThanOrEqual))          return { Op::greaterThanOrEqual, Precedence::comparison };
+        if (matches (LexerToken::operator_greaterThan))                 return { Op::greaterThan,        Precedence::comparison };
+        if (matches (LexerToken::operator_equals))                      return { Op::equals,             Precedence::equality };
+        if (matches (LexerToken::operator_notEquals))                   return { Op::notEquals,          Precedence::equality };
+        if (matches (LexerToken::operator_bitwiseAnd))                  return { Op::bitwiseAnd,         Precedence::bitwiseAnd };
+        if (matches (LexerToken::operator_bitwiseXor))                  return { Op::bitwiseXor,         Precedence::bitwiseXor };
+        if (matches (LexerToken::operator_bitwiseOr))                   return { Op::bitwiseOr,          Precedence::bitwiseOr };
+        if (matches (LexerToken::operator_logicalAnd))                  return { Op::logicalAnd,         Precedence::logicalAnd };
+        if (matches (LexerToken::operator_logicalOr))                   return { Op::logicalOr,          Precedence::logicalOr };
+
+        return { Op::add, Precedence::none };
+    }
+
+    void enterNestedOperator()
+    {
+        if (++nestingDepth >= maxNestingDepth)
+            throwError (Errors::nestingTooDeep());
+    }
+
+    ref<AST::Expression> popPendingOperand()
+    {
+        auto e = pendingOperands.back();
+        pendingOperands.pop_back();
+        return e;
+    }
+
+    bool isPendingOperatorOnTop (size_t operatorBase, PendingOperator::Kind kind) const
+    {
+        return pendingOperators.size() > operatorBase && pendingOperators.back().kind == kind;
+    }
+
+    void reducePendingOperator()
+    {
+        auto op = pendingOperators.back();
+        pendingOperators.pop_back();
+        auto rhs = popPendingOperand();
+
+        if (op.kind == PendingOperator::Kind::unary)
+        {
+            op.unaryOp->input.setChildObject (rhs);
+            pendingOperands.push_back (*op.unaryOp);
+            --nestingDepth;
+            return;
+        }
+
+        auto lhs = popPendingOperand();
+        pendingOperands.push_back (AST::createBinaryOp (AST::ObjectContext { allocator, op.location, nullptr }, op.binaryOp, lhs, rhs));
+    }
+
+    /// Reduces pending operators down to the innermost open bracket (or to operatorBase),
+    /// stopping at the first one that binds less tightly than an incoming operator.
+    void reducePendingOperators (size_t operatorBase, Precedence incoming)
+    {
+        while (pendingOperators.size() > operatorBase)
+        {
+            auto& top = pendingOperators.back();
+
+            if (top.kind == PendingOperator::Kind::openParen)
+                return;
+
+            // exponent is right-associative, everything else is left-associative
+            if (top.precedence < incoming || (top.precedence == incoming && incoming == Precedence::exponent))
+                return;
+
+            reducePendingOperator();
         }
     }
 
-    AST::Expression& parseUnary()
+    /// Parses operands joined by binary operators, stopping at the first operator (outside any
+    /// brackets) whose precedence is lower than minPrecedence.
+    AST::Expression& parseOperators (Precedence minPrecedence)
     {
-        NestingChecker checker (this);
-
-        if (skipIf (LexerToken::operator_plusplus))    return parsePreIncDec (true);
-        if (skipIf (LexerToken::operator_minusminus))  return parsePreIncDec (false);
-
-        AST::UnaryOpTypeEnum::Enum op;
-
-        if (matches (LexerToken::operator_minus))            op = AST::UnaryOpTypeEnum::Enum::negate;
-        else if (matches (LexerToken::operator_logicalNot))  op = AST::UnaryOpTypeEnum::Enum::logicalNot;
-        else if (matches (LexerToken::operator_bitwiseNot))  op = AST::UnaryOpTypeEnum::Enum::bitwiseNot;
-        else                                                 return parseExponent();
-
-        auto& unary = create<AST::UnaryOperator>();
-        skip();
-        unary.op = op;
-        unary.input.setChildObject (parseUnary());
-        return unary;
-    }
-
-    AST::Expression& parseMultiplyDivide()
-    {
-        for (ref<AST::Expression> e = parseUnary();;)
+        struct StackRestorer
         {
-            AST::BinaryOpTypeEnum::Enum type;
-
-            if (matches (LexerToken::operator_times))          type = AST::BinaryOpTypeEnum::Enum::multiply;
-            else if (matches (LexerToken::operator_divide))    type = AST::BinaryOpTypeEnum::Enum::divide;
-            else if (matches (LexerToken::operator_modulo))    type = AST::BinaryOpTypeEnum::Enum::modulo;
-            else                                               return e;
-
-            auto c = getContextAndSkip();
-            e = AST::createBinaryOp (c, type, e, parseUnary());
-        }
-    }
-
-    AST::Expression& parseAdditionSubtraction()
-    {
-        for (ref<AST::Expression> e = parseMultiplyDivide();;)
-        {
-            AST::BinaryOpTypeEnum::Enum type;
-            bool skipToken = true;
-
-            if (matches (LexerToken::operator_plus))                type = AST::BinaryOpTypeEnum::Enum::add;
-            else if (matches (LexerToken::operator_minus))          type = AST::BinaryOpTypeEnum::Enum::subtract;
-            // Deal with a minus sign that has a space before but not after it, e.g. (a -2)
-            else if ((currentIntLiteral < 0 && matchesAny (LexerToken::literalInt32, LexerToken::literalInt64))
-                     || (currentDoubleLiteral < 0 && matchesAny (LexerToken::literalFloat32, LexerToken::literalFloat64,
-                                                                 LexerToken::literalImag32, LexerToken::literalImag64)))
+            ~StackRestorer()
             {
-                skipToken = false;
-                type = AST::BinaryOpTypeEnum::Enum::add;
+                while (parser.pendingOperators.size() > numOperators)  parser.pendingOperators.pop_back();
+                while (parser.pendingOperands.size() > numOperands)    parser.pendingOperands.pop_back();
+                parser.nestingDepth = depth;
+            }
+
+            Parser& parser;
+            size_t numOperators, numOperands;
+            uint32_t depth;
+        };
+
+        auto operatorBase = pendingOperators.size();
+        StackRestorer restorer { *this, operatorBase, pendingOperands.size(), nestingDepth };
+        uint32_t numOpenParens = 0;
+
+        for (;;)
+        {
+            // Operand position: prefix operators and open brackets get pushed until an operand is found
+            bool lastOperandWasPreIncDec = false;
+
+            if (matchesAny (LexerToken::operator_minus, LexerToken::operator_logicalNot, LexerToken::operator_bitwiseNot))
+            {
+                enterNestedOperator();
+
+                auto& unary = create<AST::UnaryOperator>();
+
+                if (matches (LexerToken::operator_minus))            unary.op = AST::UnaryOpTypeEnum::Enum::negate;
+                else if (matches (LexerToken::operator_logicalNot))  unary.op = AST::UnaryOpTypeEnum::Enum::logicalNot;
+                else                                                 unary.op = AST::UnaryOpTypeEnum::Enum::bitwiseNot;
+
+                pendingOperators.push_back ({ PendingOperator::Kind::unary, Precedence::unaryPrefix, {}, location, std::addressof (unary) });
+                skip();
+                continue;
+            }
+
+            if (matches (LexerToken::operator_openParen))
+            {
+                auto c = getContextAndSkip();
+
+                if (skipIf (LexerToken::operator_closeParen))
+                {
+                    pendingOperands.push_back (allocate<AST::ExpressionList> (c));
+                }
+                else
+                {
+                    enterNestedOperator();
+                    pendingOperators.push_back ({ PendingOperator::Kind::openParen, Precedence::none, {}, c.location, nullptr });
+                    ++numOpenParens;
+                    continue;
+                }
+            }
+            else if (skipIf (LexerToken::operator_plusplus))
+            {
+                pendingOperands.push_back (parsePreIncDec (true));
+                lastOperandWasPreIncDec = true;
+            }
+            else if (skipIf (LexerToken::operator_minusminus))
+            {
+                pendingOperands.push_back (parsePreIncDec (false));
+                lastOperandWasPreIncDec = true;
             }
             else
-                return e;
+            {
+                pendingOperands.push_back (parseFactor());
+            }
 
-            auto c = getContext();
+            // Operator position: either push a binary operator and go back for its right-hand
+            // operand, or close brackets until there are none left, and return the result
+            for (;;)
+            {
+                auto next = getBinaryOperatorToken();
 
-            if (skipToken)
-                skip();
+                // An exponent can only follow a ++ or -- operand if that operand is the right-hand
+                // side of another exponent, and then they're applied left-to-right
+                if (next.precedence == Precedence::exponent && lastOperandWasPreIncDec)
+                {
+                    while (isPendingOperatorOnTop (operatorBase, PendingOperator::Kind::unary))
+                        reducePendingOperator();
 
-            e = AST::createBinaryOp (c, type, e, parseMultiplyDivide());
-        }
-    }
+                    if (isPendingOperatorOnTop (operatorBase, PendingOperator::Kind::binary)
+                         && pendingOperators.back().precedence == Precedence::exponent)
+                        reducePendingOperator();
+                    else
+                        next.precedence = Precedence::none;
+                }
 
-    AST::Expression& parseShiftOperator()
-    {
-        for (ref<AST::Expression> e = parseAdditionSubtraction();;)
-        {
-            AST::BinaryOpTypeEnum::Enum type;
+                if (next.precedence != Precedence::none && (numOpenParens != 0 || next.precedence >= minPrecedence))
+                {
+                    reducePendingOperators (operatorBase, next.precedence);
+                    pendingOperators.push_back ({ PendingOperator::Kind::binary, next.precedence, next.op, location, nullptr });
 
-            if (matches (LexerToken::operator_leftShift))                type = AST::BinaryOpTypeEnum::Enum::leftShift;
-            else if (matches (LexerToken::operator_rightShift))          type = AST::BinaryOpTypeEnum::Enum::rightShift;
-            else if (matches (LexerToken::operator_rightShiftUnsigned))  type = AST::BinaryOpTypeEnum::Enum::rightShiftUnsigned;
-            else                                                         return e;
+                    if (next.skipToken)
+                        skip();
 
-            auto c = getContextAndSkip();
-            e = AST::createBinaryOp (c, type, e, parseAdditionSubtraction());
-        }
-    }
+                    break;
+                }
 
-    AST::Expression& parseComparisonOperator()
-    {
-        for (ref<AST::Expression> e = parseShiftOperator();;)
-        {
-            AST::BinaryOpTypeEnum::Enum type;
+                reducePendingOperators (operatorBase, Precedence::none);
 
-            if (matches (LexerToken::operator_lessThan))                type = AST::BinaryOpTypeEnum::Enum::lessThan;
-            else if (matches (LexerToken::operator_lessThanOrEqual))    type = AST::BinaryOpTypeEnum::Enum::lessThanOrEqual;
-            else if (matches (LexerToken::operator_greaterThanOrEqual)) type = AST::BinaryOpTypeEnum::Enum::greaterThanOrEqual;
-            else if (matches (LexerToken::operator_greaterThan))        type = AST::BinaryOpTypeEnum::Enum::greaterThan;
-            else                                                        return e;
+                if (numOpenParens == 0)
+                    return popPendingOperand();
 
-            auto c = getContextAndSkip();
-            e = AST::createBinaryOp (c, type, e, parseShiftOperator());
-        }
-    }
+                // Finish the innermost bracketed expression
+                auto& content = parseRestOfExpression (parseRestOfTernaryOperator (popPendingOperand()), true, true);
+                auto c = AST::ObjectContext { allocator, pendingOperators.back().location, nullptr };
+                pendingOperators.pop_back();
+                --numOpenParens;
+                --nestingDepth;
+                lastOperandWasPreIncDec = false;
 
-    AST::Expression& parseEqualityOperator()
-    {
-        for (ref<AST::Expression> e = parseComparisonOperator();;)
-        {
-            AST::BinaryOpTypeEnum::Enum type;
-
-            if (matches (LexerToken::operator_equals))           type = AST::BinaryOpTypeEnum::Enum::equals;
-            else if (matches (LexerToken::operator_notEquals))   type = AST::BinaryOpTypeEnum::Enum::notEquals;
-            else                                                 return e;
-
-            auto c = getContextAndSkip();
-            e = AST::createBinaryOp (c, type, e, parseComparisonOperator());
-        }
-    }
-
-    AST::Expression& parseBitwiseAnd()
-    {
-        for (ref<AST::Expression> e = parseEqualityOperator();;)
-        {
-            if (! matches (LexerToken::operator_bitwiseAnd))
-                return e;
-
-            auto c = getContextAndSkip();
-            e = AST::createBinaryOp (c, AST::BinaryOpTypeEnum::Enum::bitwiseAnd, e, parseEqualityOperator());
-        }
-    }
-
-    AST::Expression& parseBitwiseXor()
-    {
-        for (ref<AST::Expression> e = parseBitwiseAnd();;)
-        {
-            if (! matches (LexerToken::operator_bitwiseXor))
-                return e;
-
-            auto c = getContextAndSkip();
-            e = AST::createBinaryOp (c, AST::BinaryOpTypeEnum::Enum::bitwiseXor, e, parseBitwiseAnd());
-        }
-    }
-
-    AST::Expression& parseBitwiseOr()
-    {
-        for (ref<AST::Expression> e = parseBitwiseXor();;)
-        {
-            if (! matches (LexerToken::operator_bitwiseOr))
-                return e;
-
-            auto c = getContextAndSkip();
-            e = AST::createBinaryOp (c, AST::BinaryOpTypeEnum::Enum::bitwiseOr, e, parseBitwiseXor());
-        }
-    }
-
-    AST::Expression& parseLogicalAnd()
-    {
-        for (ref<AST::Expression> e = parseBitwiseOr();;)
-        {
-            if (! matches (LexerToken::operator_logicalAnd))
-                return e;
-
-            auto c = getContextAndSkip();
-            e = AST::createBinaryOp (c, AST::BinaryOpTypeEnum::Enum::logicalAnd, e, parseBitwiseOr());
-        }
-    }
-
-    AST::Expression& parseLogicalOr()
-    {
-        for (ref<AST::Expression> e = parseLogicalAnd();;)
-        {
-            if (! matches (LexerToken::operator_logicalOr))
-                return e;
-
-            auto c = getContextAndSkip();
-            e = AST::createBinaryOp (c, AST::BinaryOpTypeEnum::Enum::logicalOr, e, parseLogicalAnd());
+                if (skipIf (LexerToken::operator_closeParen))
+                    pendingOperands.push_back (parseExpressionSuffixes (content));
+                else if (skipIf (LexerToken::operator_comma))
+                    pendingOperands.push_back (parseRestOfParenthesisedList (c, content));
+                else
+                    expectCloseParen();
+            }
         }
     }
 
     AST::Expression& parseTernaryOperator()
     {
-        auto& e = parseLogicalOr();
+        return parseRestOfTernaryOperator (parseOperators (Precedence::logicalOr));
+    }
 
+    AST::Expression& parseRestOfTernaryOperator (AST::Expression& condition)
+    {
         if (! matches (LexerToken::operator_question))
-            return e;
+            return condition;
 
         auto& ternary = create<AST::TernaryOperator>();
         skip();
-        ternary.condition.setChildObject (e);
+        ternary.condition.setChildObject (condition);
         ternary.trueValue.setChildObject (parseTernaryOperator());
         expect (LexerToken::operator_colon);
         ternary.falseValue.setChildObject (parseTernaryOperator());

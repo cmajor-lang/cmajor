@@ -168,6 +168,25 @@ This wraps the chunk of code in a dummy namespace (to allow you to easily write 
 void f (XX& x) {}
 ```
 
+The expected error can also be a Javascript regular expression, in which case the test passes if it matches any part of the error:
+
+```
+## expectError (/Cannot find symbol 'XX'/)
+
+void f (XX& x) {}
+```
+
+To check the error from code that's generated rather than written out in the test file, a custom test function can call `expectErrorInSource (source, expectedError)`, which compiles the given source in the same way:
+
+```
+function expectErrorInNestedNamespaces (depth, expectedError)
+{
+    expectErrorInSource ("namespace n { ".repeat (depth) + "}".repeat (depth), expectedError);
+}
+
+## expectErrorInNestedNamespaces (1000000, /Ran out of stack space/)
+```
+
 ## `## runScript()`
 
 This method compiles and runs a block of code, and checks that the processor outputs match stored 'golden data' files. The result of the test is succesful if the outputs match the golden data files. Output events and values are stored in json files, whilst output streams are stored as .wav files.
