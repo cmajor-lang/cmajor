@@ -36,14 +36,6 @@
  #include <pthread.h>
 #endif
 
-/// Marks a function that recursive code calls, so that its stack frame isn't inlined
-/// into the frame used for every level of the recursion.
-#if defined (_MSC_VER) && ! defined (__clang__)
- #define CMAJ_NEVER_INLINE  __declspec(noinline)
-#else
- #define CMAJ_NEVER_INLINE  __attribute__((noinline))
-#endif
-
 namespace cmaj
 {
 

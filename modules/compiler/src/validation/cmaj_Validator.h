@@ -1547,8 +1547,7 @@ namespace cmaj::validation
             }
         }
 
-        CMAJ_NEVER_INLINE static void checkNonBlockStatement (DuplicateNameChecker& nameChecker, AST::Object& statement,
-                                                              bool isAfterFirstStatement)
+        static void checkNonBlockStatement (DuplicateNameChecker& nameChecker, AST::Object& statement, bool isAfterFirstStatement)
         {
             if (auto v = statement.getAsVariableDeclaration())
             {

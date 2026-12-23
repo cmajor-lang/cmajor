@@ -1838,10 +1838,7 @@ private:
         }
     }
 
-    // The operand parsing in parseOperators() can recurse, so everything else it does is kept
-    // out of its stack frame
-
-    CMAJ_NEVER_INLINE void pushPrefixOperator()
+    void pushPrefixOperator()
     {
         enterNestedOperator();
 
@@ -1856,7 +1853,7 @@ private:
     }
 
     /// Returns true if an open bracket was pushed, or false if it was an empty "()" list
-    CMAJ_NEVER_INLINE bool pushOpenParenOrEmptyList()
+    bool pushOpenParenOrEmptyList()
     {
         auto c = getContextAndSkip();
 
@@ -1871,7 +1868,7 @@ private:
         return true;
     }
 
-    CMAJ_NEVER_INLINE void pushPreIncDec()
+    void pushPreIncDec()
     {
         bool isIncrement = matches (LexerToken::operator_plusplus);
         skip();
@@ -1880,7 +1877,7 @@ private:
 
     /// An exponent can only follow a ++ or -- operand if that operand is the right-hand
     /// side of another exponent, and then they're applied left-to-right
-    CMAJ_NEVER_INLINE bool reduceForExponentAfterPreIncDec (size_t operatorBase)
+    bool reduceForExponentAfterPreIncDec (size_t operatorBase)
     {
         while (isPendingOperatorOnTop (operatorBase, PendingOperator::Kind::unary))
             reducePendingOperator();
@@ -1895,7 +1892,7 @@ private:
         return false;
     }
 
-    CMAJ_NEVER_INLINE void finishInnermostParenthesisedExpression()
+    void finishInnermostParenthesisedExpression()
     {
         auto& content = parseRestOfExpression (parseRestOfTernaryOperator (popPendingOperand()), true, true);
         auto c = AST::ObjectContext { allocator, pendingOperators.back().location, nullptr };
@@ -2215,7 +2212,7 @@ private:
         return parseArrayTypeSuffixes (typesCanBeFollowedByIdentifier, outerType);
     }
 
-    CMAJ_NEVER_INLINE AST::Expression& parseChevronedSuffix (bool typesCanBeFollowedByIdentifier, bool isKnownToBeType, AST::Expression& outerType)
+    AST::Expression& parseChevronedSuffix (bool typesCanBeFollowedByIdentifier, bool isKnownToBeType, AST::Expression& outerType)
     {
         auto startPos = getLexerPosition();
         auto startContext = getContext();
@@ -2261,7 +2258,7 @@ private:
         return outerType;
     }
 
-    CMAJ_NEVER_INLINE AST::Expression& parseReferenceTypeSuffix (bool typesCanBeFollowedByIdentifier, AST::Expression& outerType)
+    AST::Expression& parseReferenceTypeSuffix (bool typesCanBeFollowedByIdentifier, AST::Expression& outerType)
     {
         auto startPos = getLexerPosition();
         skip();
@@ -2292,8 +2289,6 @@ private:
 
     ptr<AST::Expression> tryToParseType (bool typesCanBeFollowedByIdentifier, bool isMandatoryType = false)
     {
-        // An identifier can be a function being called, so this path can recurse through the call's
-        // arguments, and is kept separate from the larger frame needed for the other kinds of type
         if (matches (LexerToken::identifier))
         {
             auto& type = parseVectorOrArrayTypeSuffixes (typesCanBeFollowedByIdentifier, typesCanBeFollowedByIdentifier || isMandatoryType, parseQualifiedIdentifier());
@@ -2307,7 +2302,7 @@ private:
         return tryToParseNonIdentifierType (typesCanBeFollowedByIdentifier);
     }
 
-    CMAJ_NEVER_INLINE ptr<AST::Expression> tryToParseNonIdentifierType (bool typesCanBeFollowedByIdentifier)
+    ptr<AST::Expression> tryToParseNonIdentifierType (bool typesCanBeFollowedByIdentifier)
     {
         auto c = getContext();
 
