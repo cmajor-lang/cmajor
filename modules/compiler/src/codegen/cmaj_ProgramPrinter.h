@@ -103,8 +103,8 @@ struct ProgramPrinter  : public SourceCodeFormattingHelper
         return list + ")";
     }
 
-    /// Each kind of expression is formatted by its own non-inlined function, because
-    /// nested expressions recurse through here, and an unoptimised build would otherwise
+    /// Each kind of expression is formatted by its own function, because nested
+    /// expressions recurse through here, and an unoptimised build would otherwise
     /// give this frame a slot for every temporary in every case.
     ExpressionTokenList formatExpression (const AST::Object& o)
     {
@@ -132,7 +132,7 @@ struct ProgramPrinter  : public SourceCodeFormattingHelper
         return formatNamedObject (o);
     }
 
-    CMAJ_NEVER_INLINE ExpressionTokenList formatNamedReference (const AST::NamedReference& r)
+    ExpressionTokenList formatNamedReference (const AST::NamedReference& r)
     {
         if (! skipAliases)
         {
@@ -145,19 +145,19 @@ struct ProgramPrinter  : public SourceCodeFormattingHelper
         return formatExpression (r.getTarget());
     }
 
-    CMAJ_NEVER_INLINE ExpressionTokenList formatIdentifier (const AST::Identifier& i)
+    ExpressionTokenList formatIdentifier (const AST::Identifier& i)
     {
         return ExpressionTokenList().addIdentifier (std::string (i.name.get()));
     }
 
-    CMAJ_NEVER_INLINE ExpressionTokenList formatDotOperator (const AST::DotOperator& d)
+    ExpressionTokenList formatDotOperator (const AST::DotOperator& d)
     {
         return formatExpression (d.lhs).addParensIfNeeded()
                 .addPunctuation (".")
                 .add (formatExpression (d.rhs).addParensIfNeeded());
     }
 
-    CMAJ_NEVER_INLINE ExpressionTokenList formatInPlaceOperator (const AST::InPlaceOperator& op)
+    ExpressionTokenList formatInPlaceOperator (const AST::InPlaceOperator& op)
     {
         return formatExpression (op.target)
                 .addPunctuation (" " + std::string (op.getSymbol()) + "= ")
@@ -165,7 +165,7 @@ struct ProgramPrinter  : public SourceCodeFormattingHelper
                 .setParensNeeded();
     }
 
-    CMAJ_NEVER_INLINE ExpressionTokenList formatAssignment (const AST::Assignment& a)
+    ExpressionTokenList formatAssignment (const AST::Assignment& a)
     {
         return formatExpression (a.target).addParensIfNeeded()
                 .addPunctuation (" = ")
@@ -173,32 +173,32 @@ struct ProgramPrinter  : public SourceCodeFormattingHelper
                 .setParensNeeded();
     }
 
-    CMAJ_NEVER_INLINE ExpressionTokenList formatBracketedSuffix (const AST::BracketedSuffix& b)
+    ExpressionTokenList formatBracketedSuffix (const AST::BracketedSuffix& b)
     {
         return formatExpression (b.parent).addParensIfNeeded().add (formatBracketedSuffixTerms (b.terms));
     }
 
-    CMAJ_NEVER_INLINE ExpressionTokenList formatChevronedSuffix (const AST::ChevronedSuffix& c)
+    ExpressionTokenList formatChevronedSuffix (const AST::ChevronedSuffix& c)
     {
         return formatExpression (c.parent).addParensIfNeeded().add (formatChevronedSuffixTerms (c.terms));
     }
 
-    CMAJ_NEVER_INLINE ExpressionTokenList formatExpressionListObject (const AST::ExpressionList& l)
+    ExpressionTokenList formatExpressionListObject (const AST::ExpressionList& l)
     {
         return formatExpressionList (l.getExpressions()).setParensNeeded();
     }
 
-    CMAJ_NEVER_INLINE ExpressionTokenList formatNamespaceSeparator (const AST::NamespaceSeparator& n)
+    ExpressionTokenList formatNamespaceSeparator (const AST::NamespaceSeparator& n)
     {
         return formatExpression (n.lhs).addPunctuation ("::").add (formatExpression (n.rhs));
     }
 
-    CMAJ_NEVER_INLINE ExpressionTokenList formatCallOrCast (const AST::CallOrCast& c)
+    ExpressionTokenList formatCallOrCast (const AST::CallOrCast& c)
     {
         return formatExpression (c.functionOrType).add (formatExpression (c.arguments).addParensAlways());
     }
 
-    CMAJ_NEVER_INLINE ExpressionTokenList formatAlias (const AST::Alias& t)
+    ExpressionTokenList formatAlias (const AST::Alias& t)
     {
         if (skipAliases)
             return formatExpression (t.target);
@@ -206,7 +206,7 @@ struct ProgramPrinter  : public SourceCodeFormattingHelper
         return ExpressionTokenList().addIdentifier (getQualifiedNameForObject (t), t);
     }
 
-    CMAJ_NEVER_INLINE ExpressionTokenList formatNamedObject (const AST::Object& o)
+    ExpressionTokenList formatNamedObject (const AST::Object& o)
     {
         if (auto m = o.getAsModuleBase())               return ExpressionTokenList().addIdentifier (getQualifiedNameForObject (*m), *m);
         if (auto p = o.getAsGraphNode())                return ExpressionTokenList().addIdentifier (getQualifiedNameForObject (*p), *p);
@@ -1088,13 +1088,13 @@ private:
         if (auto m = e.getAsGetStructMember())      return formatGetStructMember (*m);
         if (auto t = e.getAsValueMetaFunction())    return formatValueMetaFunction (*t);
         if (auto pp = e.getAsProcessorProperty())   return formatProcessorProperty (*pp);
-        if (auto r = e.getAsReadFromEndpoint())     return formatExpression (r->endpointInstance);
 
-        CMAJ_ASSERT_FALSE;
-        return {};
+        auto r = e.getAsReadFromEndpoint();
+        CMAJ_ASSERT (r != nullptr);
+        return formatExpression (r->endpointInstance);
     }
 
-    CMAJ_NEVER_INLINE ExpressionTokenList formatConstant (const AST::ConstantValueBase& e)
+    ExpressionTokenList formatConstant (const AST::ConstantValueBase& e)
     {
         if (auto c = e.getAsConstantInt32())        return ExpressionTokenList().addLiteral (formatInt32 (static_cast<int32_t> (c->value)));
         if (auto c = e.getAsConstantInt64())        return ExpressionTokenList().addLiteral (formatInt64 (static_cast<int64_t> (c->value), "i64"));
@@ -1110,46 +1110,45 @@ private:
                     .addPunctuation (" ")
                     .add (formatExpressionList (a->values.getAsObjectList()).addParensAlways());
 
-        if (auto en = e.getAsConstantEnum())
-            return formatExpression (en->type).addParensIfNeeded()
-                     .addPunctuation ("::")
-                     .addIdentifier (std::string (en->getEnumItemName()));
+        auto en = e.getAsConstantEnum();
+        CMAJ_ASSERT (en != nullptr);
 
-        CMAJ_ASSERT_FALSE;
-        return {};
+        return formatExpression (en->type).addParensIfNeeded()
+                 .addPunctuation ("::")
+                 .addIdentifier (std::string (en->getEnumItemName()));
     }
 
-    CMAJ_NEVER_INLINE ExpressionTokenList formatVariableReference (const AST::VariableReference& v)
+    ExpressionTokenList formatVariableReference (const AST::VariableReference& v)
     {
         return ExpressionTokenList().addIdentifier (getQualifiedNameForObject (v.getVariable()), v.getVariable());
     }
 
-    CMAJ_NEVER_INLINE ExpressionTokenList formatCast (const AST::Cast& c)
+    ExpressionTokenList formatCast (const AST::Cast& c)
     {
         return formatExpression (c.targetType)
                 .add (formatExpressionList (c.arguments).addParensAlways());
     }
 
-    CMAJ_NEVER_INLINE ExpressionTokenList formatStateUpcast (const AST::StateUpcast& c)
+    ExpressionTokenList formatStateUpcast (const AST::StateUpcast& c)
     {
         return ExpressionTokenList().addKeyword ("upcast ")
                 .add (formatExpression (c.targetType))
                 .add (formatExpression (c.argument).addParensAlways());
     }
 
-    CMAJ_NEVER_INLINE ExpressionTokenList formatFunctionCall (const AST::FunctionCall& f)
+    ExpressionTokenList formatFunctionCall (const AST::FunctionCall& f)
     {
         return formatExpression (f.targetFunction)
                 .add (formatExpressionList (f.arguments.getAsObjectList()).addParensAlways());
     }
 
-    CMAJ_NEVER_INLINE ExpressionTokenList formatUnaryOperator (const AST::UnaryOperator& u)
+    ExpressionTokenList formatUnaryOperator (const AST::UnaryOperator& u)
     {
         return ExpressionTokenList().addPunctuation (std::string (u.getSymbol()))
                 .add (formatExpression (u.input).addParensIfNeeded());
     }
 
-    CMAJ_NEVER_INLINE ExpressionTokenList formatBinaryOperator (const AST::BinaryOperator& b)
+    ExpressionTokenList formatBinaryOperator (const AST::BinaryOperator& b)
     {
         return formatExpression (b.lhs).addParensIfNeeded()
                 .addPunctuation (" " + std::string (b.getSymbol())+ " ")
@@ -1157,7 +1156,7 @@ private:
                 .setParensNeeded();
     }
 
-    CMAJ_NEVER_INLINE ExpressionTokenList formatTernaryOperator (const AST::TernaryOperator& t)
+    ExpressionTokenList formatTernaryOperator (const AST::TernaryOperator& t)
     {
         return formatExpression (t.condition).addParensIfNeeded()
                 .addPunctuation (" ? ")
@@ -1167,7 +1166,7 @@ private:
                 .setParensNeeded();
     }
 
-    CMAJ_NEVER_INLINE ExpressionTokenList formatPreOrPostIncOrDec (const AST::PreOrPostIncOrDec& p)
+    ExpressionTokenList formatPreOrPostIncOrDec (const AST::PreOrPostIncOrDec& p)
     {
         auto op = ExpressionTokenList().addPunctuation (p.isIncrement ? "++" : "--");
         auto target = formatExpression (p.target);
@@ -1176,7 +1175,7 @@ private:
                          : std::move (op).add (std::move (target))).setParensNeeded();
     }
 
-    CMAJ_NEVER_INLINE ExpressionTokenList formatGetElement (const AST::GetElement& ge)
+    ExpressionTokenList formatGetElement (const AST::GetElement& ge)
     {
         if (ge.isAtFunction)
             return formatExpression (ge.parent).addParensIfNeeded()
@@ -1190,26 +1189,26 @@ private:
                  .addPunctuation ("]");
     }
 
-    CMAJ_NEVER_INLINE ExpressionTokenList formatSlice (const AST::GetArrayOrVectorSlice& slice)
+    ExpressionTokenList formatSlice (const AST::GetArrayOrVectorSlice& slice)
     {
         return formatExpression (slice.parent).addParensIfNeeded()
                  .add (formatRangePair (slice.start, slice.end));
     }
 
-    CMAJ_NEVER_INLINE ExpressionTokenList formatGetStructMember (const AST::GetStructMember& m)
+    ExpressionTokenList formatGetStructMember (const AST::GetStructMember& m)
     {
         return formatExpression (m.object).addParensIfNeeded()
                  .addPunctuation (".")
                  .addIdentifier (std::string (m.member.toString()));
     }
 
-    CMAJ_NEVER_INLINE ExpressionTokenList formatValueMetaFunction (const AST::ValueMetaFunction& t)
+    ExpressionTokenList formatValueMetaFunction (const AST::ValueMetaFunction& t)
     {
         return ExpressionTokenList().addIdentifier (std::string (t.op.getEnumString()))
                  .add (formatExpressionList (t.arguments.getAsObjectList()).addParensAlways());
     }
 
-    CMAJ_NEVER_INLINE ExpressionTokenList formatProcessorProperty (const AST::ProcessorProperty& pp)
+    ExpressionTokenList formatProcessorProperty (const AST::ProcessorProperty& pp)
     {
         return ExpressionTokenList().addKeyword ("processor")
                 .addPunctuation (".")
@@ -1225,47 +1224,48 @@ private:
         if (auto b = e.getAsBoundedType())       return formatBoundedType (*b);
         if (auto r = e.getAsMakeConstOrRef())    return formatMakeConstOrRef (*r);
         if (auto t = e.getAsTypeMetaFunction())  return formatTypeMetaFunction (*t);
-        if (auto n = e.getAsEnumType())          return formatEnumType (*n);
-        CMAJ_ASSERT_FALSE;
-        return {};
+
+        auto n = e.getAsEnumType();
+        CMAJ_ASSERT (n != nullptr);
+        return formatEnumType (*n);
     }
 
-    CMAJ_NEVER_INLINE ExpressionTokenList formatPrimitiveType (const AST::PrimitiveType& p)
+    ExpressionTokenList formatPrimitiveType (const AST::PrimitiveType& p)
     {
         return ExpressionTokenList().addPrimitive (std::string (p.getTypeName()));
     }
 
-    CMAJ_NEVER_INLINE ExpressionTokenList formatArrayType (const AST::ArrayType& a)
+    ExpressionTokenList formatArrayType (const AST::ArrayType& a)
     {
         return formatExpression (a.getInnermostElementTypeObject()).addParensIfNeeded().addPunctuation ("[").add (formatList (a.dimensionList, ", ")).addPunctuation ("]");
     }
 
-    CMAJ_NEVER_INLINE ExpressionTokenList formatVectorType (const AST::VectorType& v)
+    ExpressionTokenList formatVectorType (const AST::VectorType& v)
     {
         return formatExpression (v.elementType).addParensIfNeeded().addPunctuation ("<").add (formatExpression (v.numElements)).addPunctuation (">");
     }
 
-    CMAJ_NEVER_INLINE ExpressionTokenList formatStructType (const AST::StructType& s)
+    ExpressionTokenList formatStructType (const AST::StructType& s)
     {
         return ExpressionTokenList().addIdentifier (getQualifiedNameForObject (s), s);
     }
 
-    CMAJ_NEVER_INLINE ExpressionTokenList formatBoundedType (const AST::BoundedType& b)
+    ExpressionTokenList formatBoundedType (const AST::BoundedType& b)
     {
         return ExpressionTokenList().addKeyword (b.isClamp ? "clamp" : "wrap").addPunctuation ("<").add (formatExpression (b.limit)).addPunctuation (">");
     }
 
-    CMAJ_NEVER_INLINE ExpressionTokenList formatMakeConstOrRef (const AST::MakeConstOrRef& r)
+    ExpressionTokenList formatMakeConstOrRef (const AST::MakeConstOrRef& r)
     {
         return (r.makeConst ? ExpressionTokenList().addKeyword ("const ") : ExpressionTokenList()).add (formatExpression (r.source)).add (r.makeRef ? ExpressionTokenList().addPunctuation ("&") : ExpressionTokenList());
     }
 
-    CMAJ_NEVER_INLINE ExpressionTokenList formatTypeMetaFunction (const AST::TypeMetaFunction& t)
+    ExpressionTokenList formatTypeMetaFunction (const AST::TypeMetaFunction& t)
     {
         return formatExpression (t.source).addParensIfNeeded().addPunctuation (".").addIdentifier (std::string (t.op.getEnumString()));
     }
 
-    CMAJ_NEVER_INLINE ExpressionTokenList formatEnumType (const AST::EnumType& n)
+    ExpressionTokenList formatEnumType (const AST::EnumType& n)
     {
         return ExpressionTokenList().addKeyword ("enum ").addIdentifier (std::string (n.name.toString()), n);
     }
