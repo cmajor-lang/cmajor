@@ -616,7 +616,7 @@ IO_STRUCT cmajIO = {};
             for (uint32_t i=0; i < type.getNumElements(); i++)
             {
                 auto member = type.getObjectMember (i);
-                printPackValue (dest, source + "." + std::string (member.name), member.type);
+                printPackValue (dest, source + "." + makeSafeIdentifier (member.name), member.type);
             }
             return;
         }
@@ -663,7 +663,7 @@ IO_STRUCT cmajIO = {};
             for (uint32_t i=0; i < type.getNumElements(); i++)
             {
                 auto member = type.getObjectMember (i);
-                printUnpackValue (dest + "." + std::string (member.name), source, member.type);
+                printUnpackValue (dest + "." + makeSafeIdentifier (member.name), source, member.type);
             }
             return;
         }
@@ -1135,7 +1135,7 @@ struct EndpointInfo
             CMAJ_ASSERT (path.size() == 1);
             auto index = path.front();
 
-            auto indexedName = std::string (parentType.getMemberName (index));
+            auto indexedName = makeSafeIdentifier (parentType.getMemberName (index));
             auto parentTypeName = getTypeName (parentType, true);
 
             auto offset = std::string ("OFFSETOF (") + parentTypeName + ", " + indexedName;

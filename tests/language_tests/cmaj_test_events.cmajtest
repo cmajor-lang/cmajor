@@ -721,3 +721,36 @@ processor Target
         advance();
     }
 }
+
+## testProcessor()
+
+processor Test [[ main ]]
+{
+    output event int out;
+    input event S structIn;
+    output event S structOut;
+
+    struct S
+    {
+        float[4] pre, post;
+        int name;
+    }
+
+    event structIn (S s)
+    {
+        structOut <- s;
+    }
+
+    void main()
+    {
+        S s;
+        s.pre[1] = 2.0f;
+        s.post[2] = 3.0f;
+        s.name = 4;
+        structOut <- s;
+
+        out <- 1;
+        advance();
+        out <- -1;
+    }
+}

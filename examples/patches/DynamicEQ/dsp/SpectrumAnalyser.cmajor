@@ -48,9 +48,8 @@ namespace DynamicEQ
         float<2>[fftSize] history;
         wrap<fftSize> writePosition;
 
-        float[fftSize] window, real, imag;
-        float[fftSize / 2] twiddleReal, twiddleImag;
-        int[fftSize] bitReversedIndex;
+        float[fftSize] window;
+        complex32[fftSize] data;
         float[numBins] prePower, postPower;
 
         // How each display point is taken from the FFT bins: a power mean of the bins
@@ -78,26 +77,6 @@ namespace DynamicEQ
             for (wrap<fftSize> i)
                 window[i] = float (0.5 - 0.5 * cos (twoPi * i / fftSize));
 
-            for (wrap<fftSize / 2> i)
-            {
-                twiddleReal[i] = float (cos (-twoPi * i / fftSize));
-                twiddleImag[i] = float (sin (-twoPi * i / fftSize));
-            }
-
-            for (int i = 0; i < fftSize; ++i)
-            {
-                var reversed = 0;
-                var remaining = i;
-
-                for (int bit = 0; bit < fftOrder; ++bit)
-                {
-                    reversed = (reversed << 1) | (remaining & 1);
-                    remaining >>= 1;
-                }
-
-                bitReversedIndex.at (i) = reversed;
-            }
-
             let binWidth = processor.frequency / fftSize;
 
             for (wrap<numDisplayPoints> i)
@@ -118,35 +97,10 @@ namespace DynamicEQ
             for (wrap<fftSize> i)
             {
                 let sample = history.at (writePosition + i) * window[i];
-                let target = bitReversedIndex[i];
-                real.at (target) = sample[0];
-                imag.at (target) = sample[1];
+                data[i] = complex32 (sample[0], sample[1]);
             }
 
-            for (int size = 2; size <= fftSize; size *= 2)
-            {
-                let halfSize = size / 2;
-                let twiddleStep = fftSize / size;
-
-                for (int start = 0; start < fftSize; start += size)
-                {
-                    for (int j = 0; j < halfSize; ++j)
-                    {
-                        let wr = twiddleReal.at (j * twiddleStep);
-                        let wi = twiddleImag.at (j * twiddleStep);
-                        let a = start + j;
-                        let b = a + halfSize;
-
-                        let tr = real.at (b) * wr - imag.at (b) * wi;
-                        let ti = real.at (b) * wi + imag.at (b) * wr;
-
-                        real.at (b) = real.at (a) - tr;
-                        imag.at (b) = imag.at (a) - ti;
-                        real.at (a) += tr;
-                        imag.at (a) += ti;
-                    }
-                }
-            }
+            std::frequency::complexFFT (data);
 
             // Separate the two spectra: Pre[k] = (X[k] + conj X[N-k]) / 2, Post[k] = (X[k] - conj X[N-k]) / 2j
             // A full-scale sine has a peak magnitude of fftSize / 4 with a Hann window.
@@ -154,11 +108,12 @@ namespace DynamicEQ
 
             for (int k = 0; k < numBins; ++k)
             {
-                let n = (fftSize - k) & (fftSize - 1);
-                let sumReal  = real.at (k) + real.at (n);
-                let diffReal = real.at (k) - real.at (n);
-                let sumImag  = imag.at (k) + imag.at (n);
-                let diffImag = imag.at (k) - imag.at (n);
+                let a = data.at (k);
+                let b = data.at ((fftSize - k) & (fftSize - 1));
+                let sumReal  = a.real + b.real;
+                let diffReal = a.real - b.real;
+                let sumImag  = a.imag + b.imag;
+                let diffImag = a.imag - b.imag;
 
                 prePower.at (k)  = (sumReal * sumReal + diffImag * diffImag) * scale;
                 postPower.at (k) = (sumImag * sumImag + diffReal * diffReal) * scale;
