@@ -63,6 +63,30 @@ struct DebugInfoGenerator
         auto flags = position.file != nullptr ? ::llvm::DINode::FlagPrototyped : ::llvm::DINode::FlagArtificial;
 
         auto nameParts = splitQualifiedName (fn.getFullyQualifiedReadableName());
+        std::vector<std::string> parameterTypes;
+        bool isConstMember = false;
+
+        for (auto& param : fn.iterateParameters())
+        {
+            auto& type = *param.getType();
+
+            // Parameters that the compiler has added (such as the state or io structs) have names
+            // beginning with an underscore, and aren't part of the function the user wrote
+            if (choc::text::startsWith (param.getName(), '_'))
+                continue;
+
+            // A struct's member function is shown as a method of that struct, like in C++
+            if (isThisParameter (param, type))
+            {
+                auto functionName = nameParts.back();
+                nameParts = splitQualifiedName (type.skipConstAndRefModifiers().getFullyQualifiedReadableName());
+                nameParts.push_back (std::move (functionName));
+                isConstMember = type.isConst();
+                continue;
+            }
+
+            parameterTypes.push_back (AST::print (type, AST::PrintOptionFlags::useShortNames));
+        }
 
         // Names can't begin with an underscore, so one that does is a processor or graph that the
         // compiler has renamed, e.g. "_P" for the main processor P, when wrapping it to process
@@ -71,7 +95,7 @@ struct DebugInfoGenerator
             if (nameParts[i].length() > 1 && nameParts[i][0] == '_')
                 nameParts[i].erase (0, 1);
 
-        auto linkageName = getMangledName (nameParts);
+        auto linkageName = getMangledName (nameParts, parameterTypes, isConstMember);
         auto name = nameParts.back();
         nameParts.pop_back();
 
@@ -191,6 +215,14 @@ private:
                 && type.isStruct();
     }
 
+    /// A struct's member function is given a reference to the struct as its "this" parameter.
+    static bool isThisParameter (const AST::VariableDeclaration& param, const AST::TypeBase& type)
+    {
+        return param.getName() == std::string_view ("this")
+                && type.isReference()
+                && type.isStruct();
+    }
+
     /// The state parameter is described as the function's "this" pointer, as if the function
     /// were a method of the state struct. A debugger then finds the processor's variables
     /// by their own names, as it does a C++ object's members, e.g. when hovering over one.
@@ -242,11 +274,14 @@ private:
         return parts;
     }
 
-    /// Returns a mangled name, to be compatible with LLDB debugging
-    static std::string getMangledName (const std::vector<std::string>& nameParts)
+    /// Returns a mangled name, to be compatible with LLDB debugging. Each parameter type is
+    /// encoded as a single name, so that it demangles to the type as Cmajor would write it.
+    static std::string getMangledName (const std::vector<std::string>& nameParts,
+                                       const std::vector<std::string>& parameterTypes,
+                                       bool isConstMember)
     {
         auto isNested = nameParts.size() > 1;
-        std::string result = isNested ? "_ZN" : "_Z";
+        std::string result = isNested ? (isConstMember ? "_ZNK" : "_ZN") : "_Z";
 
         for (auto part : nameParts)
         {
@@ -262,7 +297,13 @@ private:
         if (isNested)
             result += "E";
 
-        return result + "v";
+        if (parameterTypes.empty())
+            return result + "v";
+
+        for (auto& type : parameterTypes)
+            result += std::to_string (type.length()) + type;
+
+        return result;
     }
 
     /// Returns the scope for a function inside the given namespaces (which may also be
