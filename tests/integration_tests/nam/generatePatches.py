@@ -86,6 +86,8 @@ header = """//  //
 // It's built with -O1, overriding the engine's -O3: optimisation doesn't change the output
 // (it's bit-identical), and -O1 compiles much faster than -O3 while running much faster than
 // -O0, which keeps these tests quick on low-powered Linux hosts.
+// It's built with -g0, overriding the -g that an --O0 test run adds: debug info makes the build
+// much slower, and stops ccache reusing it, because each build runs in a new temporary folder.
 // It's also built with hidden visibility: otherwise g++ on Linux makes NAM's registry singleton
 // a GNU_UNIQUE symbol, shared by every reference library loaded into the process, and the
 // second one to load aborts with "Config parser already registered".
@@ -119,7 +121,7 @@ def namReference (model, prewarm, fastTanh, slimmableSizesFile):
     path = 'getCurrentTestSection().getAbsolutePath()'
     nam = path + ' + "NeuralAmpModelerCore'
     sizes = f' -DSLIMMABLE_SIZES=" + {path} + "{slimmableSizesFile}' if slimmableSizesFile else ""
-    args = (f'"-w -O1 -ffp-contract=off -fvisibility=hidden -fvisibility-inlines-hidden -DINPUTS=1 -DOUTPUTS=1 -DBLOCK_SIZE=32 -DPREWARM={int (prewarm)} -DFAST_TANH={int (fastTanh)}'
+    args = (f'"-w -O1 -g0 -ffp-contract=off -fvisibility=hidden -fvisibility-inlines-hidden -DINPUTS=1 -DOUTPUTS=1 -DBLOCK_SIZE=32 -DPREWARM={int (prewarm)} -DFAST_TANH={int (fastTanh)}'
             f' -DMODEL=" + {path} + "{model}{sizes}'
             f' -I" + {path} + " -I" + {nam} -I" + {nam}/NAM -I" + {nam}/Dependencies/eigen -I" + {nam}/Dependencies/nlohmann"')
     return f'{{ type: "cpp", overrideSource: {path} + "namTest.cpp", extraCompileArgs: {args}, linux: {{ extraLinkerArgs: "-lstdc++fs" }} }}'
