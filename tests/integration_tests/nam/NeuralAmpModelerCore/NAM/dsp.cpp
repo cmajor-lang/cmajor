@@ -80,32 +80,33 @@ void nam::DSP::prewarm(const NAM_SAMPLE* constantInput, NAM_SAMPLE* constantOutp
     return;
 
   const int bufferSize = samplesRemaining == 0 ? 1 : std::max(mMaxBufferSize, 1);
-  // Allocate buffers for all channels
-  std::vector<std::vector<NAM_SAMPLE>> inputBuffers(mInChannels);
-  std::vector<std::vector<NAM_SAMPLE>> outputBuffers(mOutChannels);
-  std::vector<NAM_SAMPLE*> inputPtrs(mInChannels);
-  std::vector<NAM_SAMPLE*> outputPtrs(mOutChannels);
+  // Fill the buffers for all channels. They're members, so they're only allocated the first time,
+  // or if the buffer size grows: assign() reuses their existing capacity.
+  mPrewarmInputBuffers.resize(mInChannels);
+  mPrewarmOutputBuffers.resize(mOutChannels);
+  mPrewarmInputPtrs.resize(mInChannels);
+  mPrewarmOutputPtrs.resize(mOutChannels);
 
   for (int ch = 0; ch < mInChannels; ch++)
   {
-    inputBuffers[ch].resize(bufferSize, constantInput == nullptr ? (NAM_SAMPLE)0.0 : constantInput[ch]);
-    inputPtrs[ch] = inputBuffers[ch].data();
+    mPrewarmInputBuffers[ch].assign(bufferSize, constantInput == nullptr ? (NAM_SAMPLE)0.0 : constantInput[ch]);
+    mPrewarmInputPtrs[ch] = mPrewarmInputBuffers[ch].data();
   }
   for (int ch = 0; ch < mOutChannels; ch++)
   {
-    outputBuffers[ch].resize(bufferSize, (NAM_SAMPLE)0.0);
-    outputPtrs[ch] = outputBuffers[ch].data();
+    mPrewarmOutputBuffers[ch].assign(bufferSize, (NAM_SAMPLE)0.0);
+    mPrewarmOutputPtrs[ch] = mPrewarmOutputBuffers[ch].data();
   }
 
   do
   {
-    this->process(inputPtrs.data(), outputPtrs.data(), bufferSize);
+    this->process(mPrewarmInputPtrs.data(), mPrewarmOutputPtrs.data(), bufferSize);
     samplesRemaining -= bufferSize;
   } while (samplesRemaining > 0);
 
   if (constantOutput != nullptr)
     for (int ch = 0; ch < mOutChannels; ch++)
-      constantOutput[ch] = outputBuffers[ch].back();
+      constantOutput[ch] = mPrewarmOutputBuffers[ch].back();
 }
 
 void nam::DSP::process(NAM_SAMPLE** input, NAM_SAMPLE** output, const int num_frames)

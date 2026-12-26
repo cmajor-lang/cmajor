@@ -247,6 +247,11 @@ private:
   // Note: input/output levels are assumed global over all inputs/outputs
   Level mInputLevel;
   Level mOutputLevel;
+  // Scratch buffers for prewarm(), kept so that prewarming again doesn't need to allocate
+  std::vector<std::vector<NAM_SAMPLE>> mPrewarmInputBuffers;
+  std::vector<std::vector<NAM_SAMPLE>> mPrewarmOutputBuffers;
+  std::vector<NAM_SAMPLE*> mPrewarmInputPtrs;
+  std::vector<NAM_SAMPLE*> mPrewarmOutputPtrs;
 };
 
 /// \brief Base class for DSP models that require input buffering

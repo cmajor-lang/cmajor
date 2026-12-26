@@ -11,6 +11,18 @@ the reference implementation by `../testLayers.cmajtest`.
 
 `AudioDSPTools` isn't needed by the NAM core sources.
 
+## Local changes
+
+These make `SetSlimmableSize()` on a `ContainerModel` allocation-free, so that it can be called from
+the audio thread (as `../namTest.cpp` does from `advance()`, which debug builds of `cmaj` check for
+allocations). Re-apply them after updating, unless upstream has fixed this:
+
+- `NAM/container.cpp`: `ContainerModel::Reset()` resets every submodel, not just the active one, so
+  that each allocates its buffers there, rather than in the `Reset()` that `SetSlimmableSize()` does
+  when it switches submodel.
+- `NAM/dsp.h`, `NAM/dsp.cpp`: `DSP::prewarm()` keeps its scratch buffers as members instead of
+  allocating new ones on every call.
+
 To update: copy the same files from a newer checkout, delete `../tests/*/*/expectedOutput-out.wav`, and
 run `cmaj test testLayers.cmajtest --singleThread` so that the NAM runs rewrite the reference outputs
 before the Cmajor patches are compared with them.

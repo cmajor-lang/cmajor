@@ -84,8 +84,11 @@ void ContainerModel::Reset(const double sampleRate, const int maxBufferSize)
   mHaveExternalSampleRate = true;
   SetMaxBufferSize(maxBufferSize);
 
-  const size_t active_index = _active_index.load(std::memory_order_acquire);
-  _submodels[active_index].model->Reset(sampleRate, maxBufferSize);
+  // Reset every submodel, not just the active one, so that they all allocate their buffers (and
+  // cache their prewarmed state) here. Then SetSlimmableSize()'s Reset() of the newly active
+  // submodel doesn't need to allocate, so it's safe to call from the audio thread.
+  for (auto& submodel : _submodels)
+    submodel.model->Reset(sampleRate, maxBufferSize);
 }
 
 size_t ContainerModel::_get_index_for_slimmable_size(const double val) const
