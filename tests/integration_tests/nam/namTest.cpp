@@ -80,7 +80,11 @@ struct test : cpp_test_base<INPUTS, OUTPUTS>
 
        #ifdef SLIMMABLE_SIZES
         std::ifstream file (STRINGIZE_VALUE_OF (SLIMMABLE_SIZES));
-        slimmableSizes = nlohmann::json::parse (file);
+        slimmableSizes.clear();
+
+        // Read into plain values here, since advance() mustn't allocate
+        for (const auto& size : nlohmann::json::parse (file))
+            slimmableSizes.push_back ({ size.at ("frameOffset").get<int64_t>(), size.at ("event").get<double>() });
        #endif
     }
 
@@ -91,11 +95,10 @@ struct test : cpp_test_base<INPUTS, OUTPUTS>
 
         for (auto& size : slimmableSizes)
         {
-            auto frame = size["frameOffset"].get<int64_t>();
-            assert (frame <= framesProcessed || frame >= framesProcessed + frames);
+            assert (size.frame <= framesProcessed || size.frame >= framesProcessed + frames);
 
-            if (frame == framesProcessed)
-                dynamic_cast<nam::SlimmableModel&> (*model).SetSlimmableSize (size["event"].get<double>());
+            if (size.frame == framesProcessed)
+                dynamic_cast<nam::SlimmableModel&> (*model).SetSlimmableSize (size.value);
         }
 
         float* inputs[] = { in };
@@ -105,6 +108,12 @@ struct test : cpp_test_base<INPUTS, OUTPUTS>
     }
 
     std::unique_ptr<nam::DSP> model;
-    nlohmann::json slimmableSizes = nlohmann::json::array();
+    struct SlimmableSize
+    {
+        int64_t frame;
+        double value;
+    };
+
+    std::vector<SlimmableSize> slimmableSizes;
     int64_t framesProcessed = 0;
 };
