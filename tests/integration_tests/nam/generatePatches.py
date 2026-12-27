@@ -83,11 +83,12 @@ header = """//  //
 //
 // The reference is built with -ffp-contract=off, since whether the compiler fuses multiply-adds
 // differs between platforms, which would make the reference output platform-specific.
-// It's built with -O1, overriding the engine's -O3: optimisation doesn't change the output
-// (it's bit-identical), and -O1 compiles much faster than -O3 while running much faster than
-// -O0, which keeps these tests quick on low-powered Linux hosts.
-// It's built with -g0, overriding the -g that an --O0 test run adds: debug info makes the build
-// much slower, and stops ccache reusing it, because each build runs in a new temporary folder.
+// It's built with optimisationLevel 1 (-O1), whatever -O level the test run uses: optimisation
+// doesn't change the output (it's bit-identical), and -O1 compiles much faster than -O3 while
+// running much faster than -O0, which keeps these tests quick on low-powered Linux hosts.
+// Fixing the level also gives every run the same compiler command line, so ccache can reuse
+// one build across runs at different -O levels; an --O0 run would also add -g, which makes the
+// build much slower and stops ccache reusing it, because each build runs in a new temporary folder.
 // It's also built with hidden visibility: otherwise g++ on Linux makes NAM's registry singleton
 // a GNU_UNIQUE symbol, shared by every reference library loaded into the process, and the
 // second one to load aborts with "Config parser already registered".
@@ -121,7 +122,7 @@ def namReference (model, prewarm, fastTanh, slimmableSizesFile):
     path = 'getCurrentTestSection().getAbsolutePath()'
     nam = path + ' + "NeuralAmpModelerCore'
     sizes = f' -DSLIMMABLE_SIZES=" + {path} + "{slimmableSizesFile}' if slimmableSizesFile else ""
-    args = (f'"-w -O1 -g0 -ffp-contract=off -fvisibility=hidden -fvisibility-inlines-hidden -DINPUTS=1 -DOUTPUTS=1 -DBLOCK_SIZE=32 -DPREWARM={int (prewarm)} -DFAST_TANH={int (fastTanh)}'
+    args = (f'"-w -ffp-contract=off -fvisibility=hidden -fvisibility-inlines-hidden -DINPUTS=1 -DOUTPUTS=1 -DBLOCK_SIZE=32 -DPREWARM={int (prewarm)} -DFAST_TANH={int (fastTanh)}'
             f' -DMODEL=" + {path} + "{model}{sizes}'
             f' -I" + {path} + " -I" + {nam} -I" + {nam}/NAM -I" + {nam}/Dependencies/eigen -I" + {nam}/Dependencies/nlohmann"')
     return f'{{ type: "cpp", overrideSource: {path} + "namTest.cpp", extraCompileArgs: {args}, linux: {{ extraLinkerArgs: "-lstdc++fs" }} }}'
@@ -153,7 +154,7 @@ def generate():
                 f.write ("\n")
 
         options = f'frequency:48000, blockSize:32, samplesToRender:{samplesToRender}, subDir:"tests/{name}"'
-        test += f"\n## runScriptExcludingWindows ({{ {options}, engine: {namReference (model, prewarm, fastTanh, slimmableSizesFile)} }})\n"
+        test += f"\n## runScriptExcludingWindows ({{ {options}, optimisationLevel: 1, engine: {namReference (model, prewarm, fastTanh, slimmableSizesFile)} }})\n"
         test += f'\n## runScript ({{ {options}, patch: "tests/{name}/patch/model.cmajorpatch", maxDiffDb: -90 }})\n'
 
     with open (os.path.join (testDir, "testLayers.cmajtest"), "w") as f:
