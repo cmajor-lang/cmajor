@@ -186,7 +186,8 @@ inline GtkWidget* findPlugForView (void* view)
 /// go through XWayland). It only has an effect if it's called before GTK is initialised.
 inline void selectX11Backend()
 {
-    gdk_set_allowed_backends ("x11,*");
+    // Each call leaks the previous setting, so this only makes one
+    [[maybe_unused]] static const bool hasBeenSet = (gdk_set_allowed_backends ("x11,*"), true);
 }
 
 /// Returns true if addChildView() can work with the display that GTK is using.

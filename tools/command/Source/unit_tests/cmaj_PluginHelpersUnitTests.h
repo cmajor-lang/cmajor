@@ -21,6 +21,10 @@
 #include "cmajor/helpers/cmaj_PluginHelpers.h"
 #include "cmaj_PatchWebViewUnitTests.h"
 
+#if CHOC_LINUX
+ #include <cairo-xlib.h>
+#endif
+
 /// Tests for the functions in cmaj_PluginHelpers.h which plugins use to put their view
 /// inside a window that belongs to the host.
 namespace cmaj::plugin_helpers_tests
@@ -142,16 +146,26 @@ struct HostWindow
     /// Returns the 0xRRGGBB colour that's on the screen at a position in this window
     uint32_t getPixelColour (int x, int y) const
     {
+        // GDK keeps a cairo surface for each window, which with cairo 1.16 can return out-of-date
+        // content (or hit an assertion), so this creates a new one each time
+        auto screen = cairo_xlib_surface_create (gdk_x11_display_get_xdisplay (display),
+                                                 gdk_x11_window_get_xid (window),
+                                                 gdk_x11_visual_get_xvisual (gdk_window_get_visual (window)),
+                                                 gdk_window_get_width (window) * getScale(),
+                                                 gdk_window_get_height (window) * getScale());
+        auto image = cairo_image_surface_create (CAIRO_FORMAT_RGB24, 1, 1);
+        auto context = cairo_create (image);
+        cairo_set_source_surface (context, screen, -x, -y);
+        cairo_paint (context);
+        cairo_destroy (context);
+        cairo_surface_destroy (screen);
+        cairo_surface_flush (image);
+
         uint32_t colour = 0;
+        std::memcpy (&colour, cairo_image_surface_get_data (image), sizeof (colour));
+        cairo_surface_destroy (image);
 
-        if (auto image = gdk_pixbuf_get_from_window (window, x / getScale(), y / getScale(), 1, 1))
-        {
-            auto pixel = gdk_pixbuf_read_pixels (image);
-            colour = (static_cast<uint32_t> (pixel[0]) << 16) | (static_cast<uint32_t> (pixel[1]) << 8) | pixel[2];
-            g_object_unref (image);
-        }
-
-        return colour;
+        return colour & 0xffffff;
     }
 
     /// Returns true if a green view can be seen to fill exactly this area of the window
@@ -218,27 +232,31 @@ static void checkPageSize (choc::test::TestProgress& progress, const HostWindow&
     struct PageSize
     {
         bool isEvaluating = false;
-        std::string size;
+        std::string size, error;
     };
 
     // shared, as the callback could still arrive after a timeout
     auto page = std::make_shared<PageSize>();
     auto expected = std::to_string (width / host.getScale()) + "x" + std::to_string (height / host.getScale());
 
-    runMessageLoopUntil ([&]
+    auto hasExpectedSize = runMessageLoopUntil ([&]
     {
         if (! page->isEvaluating)
             page->isEvaluating = view.evaluateJavascript ("window.innerWidth + 'x' + window.innerHeight",
-                                                          [page] (const std::string&, const choc::value::ValueView& v)
+                                                          [page] (const std::string& error, const choc::value::ValueView& v)
                                                           {
                                                               page->isEvaluating = false;
+                                                              page->error = error;
                                                               page->size = v.toString();
                                                           });
 
         return page->size == expected;
     }, 10000);
 
-    CHOC_EXPECT_EQ (page->size, expected);
+    if (! hasExpectedSize)
+        CHOC_FAIL ("Expected a page size of " + expected + ", but got: '" + page->size + "'"
+                     + (page->error.empty() ? "" : ", error: " + page->error)
+                     + (page->isEvaluating ? ", still waiting for a reply" : ""));
 }
 
 /// Waits for the host to see the view with this size, and for its page to fit it.
