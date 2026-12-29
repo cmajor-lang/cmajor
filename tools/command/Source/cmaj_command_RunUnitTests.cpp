@@ -30,6 +30,8 @@
 #include "unit_tests/cmaj_RunCommandUnitTests.h"
 #include "unit_tests/cmaj_PatchWebViewUnitTests.h"
 #include "unit_tests/cmaj_PatchWindowUnitTests.h"
+#include "unit_tests/cmaj_PluginHelpersUnitTests.h"
+#include "unit_tests/cmaj_CLAPPluginGUIUnitTests.h"
 
 //==============================================================================
 static void runAllTests (choc::test::TestProgress& progress)
@@ -44,6 +46,8 @@ static void runAllTests (choc::test::TestProgress& progress)
     cmaj::run_command_tests::runUnitTests (progress);
     cmaj::patch_webview_tests::runUnitTests (progress);
     cmaj::patch_window_tests::runUnitTests (progress);
+    cmaj::plugin_helpers_tests::runUnitTests (progress);
+    cmaj::plugin::clap::gui_test::runUnitTests (progress);
     cmaj::runServerUnitTests (progress);
 }
 

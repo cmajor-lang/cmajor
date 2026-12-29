@@ -298,6 +298,26 @@ struct HostData
             if (impl.callbacks.onLatencyChanged)
                 impl.callbacks.onLatencyChanged();
         };
+
+        timerSupportExtension.register_timer = [] (const auto* self, uint32_t, clap_id* timerID) -> bool
+        {
+            auto& impl = *reinterpret_cast<HostData*> (self->host_data);
+            *timerID = impl.nextTimerID++;
+            impl.activeTimers.push_back (*timerID);
+            return true;
+        };
+
+        timerSupportExtension.unregister_timer = [] (const auto* self, clap_id timerID) -> bool
+        {
+            auto& timers = reinterpret_cast<HostData*> (self->host_data)->activeTimers;
+            auto found = std::find (timers.begin(), timers.end(), timerID);
+
+            if (found == timers.end())
+                return false;
+
+            timers.erase (found);
+            return true;
+        };
     }
 
     const void* getExtension (const char* id) const
@@ -314,10 +334,17 @@ struct HostData
         if (std::string_view (id) == CLAP_EXT_LATENCY)
             return std::addressof (latencyExtension);
 
+        if (std::string_view (id) == CLAP_EXT_TIMER_SUPPORT && supportsTimers)
+            return std::addressof (timerSupportExtension);
+
         return nullptr;
     }
 
     clap_plugin_t* plugin = nullptr;
+
+    bool supportsTimers = false;
+    std::vector<clap_id> activeTimers;
+    clap_id nextTimerID = 100;
 
     uint32_t supportedNotePortDialects = 0;
     Callbacks callbacks;
@@ -326,12 +353,14 @@ struct HostData
     clap_host_audio_ports_t audioPortsExtension;
     clap_host_params_t parametersExtension;
     clap_host_latency_t latencyExtension;
+    clap_host_timer_support_t timerSupportExtension;
 };
 
 struct StubHostConfig
 {
     uint32_t supportedNotePortDialects = {};
     HostData::OnRequestRestartFn onRestartRequested;
+    bool supportsTimers = false;
 };
 
 struct StubHost : public clap_host_t
@@ -353,6 +382,7 @@ struct StubHost : public clap_host_t
             }
         })
     {
+        data.supportsTimers = config.supportsTimers;
         clap_version = CLAP_VERSION;
         host_data = std::addressof (data);
         get_extension = [] (const auto* self, const auto* id) -> const void*

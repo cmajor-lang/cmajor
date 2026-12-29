@@ -126,6 +126,7 @@ private:
     clap_plugin_state_t stateExtension;
     clap_plugin_params_t parametersExtension;
     clap_plugin_gui_t guiExtension;
+    clap_plugin_timer_support_t timerSupportExtension;
 };
 
 struct Plugin::Impl
@@ -140,6 +141,11 @@ struct Plugin::Impl
         // needed to consume the events dispatched from the ClientEventQueue thread on Windows.
         // this, amongst other things, delivers the parameter value changes to the views.
         choc::messageloop::initialise();
+
+       #if CHOC_LINUX
+        selectX11Backend();
+       #endif
+
         environment.initialisePatch (patch);
         patch.setHostDescription ("CLAP");
         editorToProcessorEventQueue.reset (8192);
@@ -237,6 +243,9 @@ struct Plugin::Impl
     bool clapGui_show();
     bool clapGui_hide();
 
+    // clap_plugin_timer_support_t
+    void clapTimerSupport_onTimer (clap_id);
+
 private:
     //==============================================================================
     void updateParameterInfoCachesFromLoadedPatch();
@@ -261,6 +270,35 @@ private:
 
     //==============================================================================
     const clap_host_t& host;
+
+   #if CHOC_LINUX
+    /// The patch and its view rely on a GLib message loop, which most hosts don't run, so
+    /// this asks the host for a timer to drive it.
+    struct MessageLoopTimer
+    {
+        MessageLoopTimer (const clap_host_t& h) : host (h)
+        {
+            if (timerSupport != nullptr)
+                isRunning = timerSupport->register_timer (std::addressof (host), 16, std::addressof (timerID));
+        }
+
+        ~MessageLoopTimer()
+        {
+            if (isRunning)
+                timerSupport->unregister_timer (std::addressof (host), timerID);
+        }
+
+        MessageLoopTimer (const MessageLoopTimer&) = delete;
+        MessageLoopTimer& operator= (const MessageLoopTimer&) = delete;
+
+        const clap_host_t& host;
+        const clap_host_timer_support_t* timerSupport = static_cast<const clap_host_timer_support_t*> (host.get_extension (std::addressof (host), CLAP_EXT_TIMER_SUPPORT));
+        clap_id timerID = CLAP_INVALID_ID;
+        bool isRunning = false;
+    };
+
+    MessageLoopTimer messageLoopTimer { host };
+   #endif
 
     std::filesystem::path lastRequestedManifestPath;
     Environment environment;
@@ -1490,10 +1528,12 @@ inline bool Plugin::Impl::clapGui_isApiSupported (const char* api, bool floating
     return ! floating && std::string_view (api) == CLAP_WINDOW_API_COCOA;
   #elif CHOC_WINDOWS
     return ! floating && std::string_view (api) == CLAP_WINDOW_API_WIN32;
+  #elif CHOC_LINUX
+    return ! floating && std::string_view (api) == CLAP_WINDOW_API_X11
+            && messageLoopTimer.isRunning && isUsingX11Display();
   #else
     (void) api;
     (void) floating;
-    // TODO: support linux
     return false;
   #endif
 }
@@ -1510,10 +1550,14 @@ inline bool Plugin::Impl::clapGui_getPreferredApi (const char** api, bool* float
     *floating = false;
 
     return true;
+  #elif CHOC_LINUX
+    *api = CLAP_WINDOW_API_X11;
+    *floating = false;
+
+    return clapGui_isApiSupported (*api, *floating);
   #else
     (void) api;
     (void) floating;
-    // TODO: support linux
     return false;
   #endif
 }
@@ -1576,9 +1620,11 @@ inline bool Plugin::Impl::clapGui_setParent (const clap_window_t* window)
         return w->cocoa;
       #elif CHOC_WINDOWS
         return w->win32;
+      #elif CHOC_LINUX
+        return reinterpret_cast<void*> (static_cast<uintptr_t> (w->x11));
       #else
         (void) w;
-        return nullptr; // TODO: support linux
+        return nullptr;
       #endif
     };
 
@@ -1602,6 +1648,14 @@ inline bool Plugin::Impl::clapGui_show()
 inline bool Plugin::Impl::clapGui_hide()
 {
     return true;
+}
+
+inline void Plugin::Impl::clapTimerSupport_onTimer ([[maybe_unused]] clap_id timerID)
+{
+  #if CHOC_LINUX
+    if (timerID == messageLoopTimer.timerID)
+        dispatchPendingMessages();
+  #endif
 }
 
 inline void Plugin::Impl::resetIfRequestIsPending()
@@ -1892,6 +1946,12 @@ inline bool Plugin::clapPlugin_init (const clap_plugin_t* p)
         return unsafeCastToRef<Plugin> (plugin).impl->clapGui_hide();
     };
 
+    // clap_plugin_timer_support_t
+    self.timerSupportExtension.on_timer = [] (const clap_plugin_t* plugin, clap_id timerID) -> void
+    {
+        unsafeCastToRef<Plugin> (plugin).impl->clapTimerSupport_onTimer (timerID);
+    };
+
     return true;
 }
 
@@ -1912,6 +1972,10 @@ inline const void* Plugin::clapPlugin_getExtension (const clap_plugin_t* plugin,
     if (stringID == CLAP_EXT_NOTE_PORTS)   return std::addressof (self.notePortsExtension);
     if (stringID == CLAP_EXT_PARAMS)       return std::addressof (self.parametersExtension);
     if (stringID == CLAP_EXT_GUI)          return std::addressof (self.guiExtension);
+
+   #if CHOC_LINUX
+    if (stringID == CLAP_EXT_TIMER_SUPPORT)  return std::addressof (self.timerSupportExtension);
+   #endif
 
     return {};
 }

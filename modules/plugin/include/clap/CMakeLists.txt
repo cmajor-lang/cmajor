@@ -13,3 +13,8 @@ target_sources(cmaj_clap INTERFACE cmaj_CLAPPlugin.h)
 target_include_directories(cmaj_clap INTERFACE $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>)
 target_compile_features(cmaj_clap INTERFACE cxx_std_17)
 target_link_libraries(cmaj_clap INTERFACE cmaj_plugin_helpers clap)
+
+if(${CMAKE_SYSTEM_NAME} MATCHES "Linux")
+    # GLib can still have callbacks into the plugin's code after its last instance is deleted
+    target_link_options(cmaj_clap INTERFACE "LINKER:-z,nodelete")
+endif()
