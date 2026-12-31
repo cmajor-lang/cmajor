@@ -47,6 +47,7 @@ add_compile_definitions (
     JUCE_DISABLE_JUCE_VERSION_PRINTING=1
     JUCE_VST3_CAN_REPLACE_VST2=0
     JUCE_USE_CURL=0
+    $<$<PLATFORM_ID:Linux>:JUCE_WEB_BROWSER=0>
 )
 
 file(GLOB_RECURSE SOURCE
@@ -57,9 +58,8 @@ file(GLOB_RECURSE SOURCE
 if (${CMAKE_SYSTEM_NAME} MATCHES "Linux")
     find_package(PkgConfig REQUIRED)
     pkg_check_modules (GTK3 REQUIRED gtk+-3.0 IMPORTED_TARGET)
-    pkg_check_modules (WEBKIT2 REQUIRED ${WEBKIT2_GTK_VERSION} IMPORTED_TARGET)
-    target_link_libraries (CmajPlugin PUBLIC ${GTK3_LIBRARIES} ${WEBKIT2_LIBRARIES})
-    target_include_directories(CmajPlugin SYSTEM PUBLIC ${GTK3_INCLUDE_DIRS} ${WEBKIT2_INCLUDE_DIRS})
+    target_link_libraries (CmajPlugin PUBLIC ${GTK3_LIBRARIES})
+    target_include_directories(CmajPlugin SYSTEM PUBLIC ${GTK3_INCLUDE_DIRS})
 endif ()
 
 target_sources(CmajPlugin PRIVATE ${SOURCE})

@@ -53,14 +53,13 @@ source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}/" FILES ${CPPs})
 if (${CMAKE_SYSTEM_NAME} MATCHES "Linux")
     find_package(PkgConfig REQUIRED)
     pkg_check_modules (GTK3 REQUIRED gtk+-3.0 IMPORTED_TARGET)
-    pkg_check_modules (WEBKIT2 REQUIRED ${WEBKIT2_GTK_VERSION} IMPORTED_TARGET)
-    target_link_libraries (cmaj PUBLIC ${GTK3_LIBRARIES} ${WEBKIT2_LIBRARIES})
+    target_link_libraries (cmaj PUBLIC ${GTK3_LIBRARIES})
 
     if (${CMAKE_SYSTEM_PROCESSOR} MATCHES "armv7l")
         target_link_libraries (cmaj PUBLIC atomic)
     endif()
 
-    set (EXTRA_LIBS dl ${GTK3_LIBRARIES} ${WEBKIT2_LIBRARIES} "-pthread" "-lasound" "-ljack")
+    set (EXTRA_LIBS dl ${GTK3_LIBRARIES} "-pthread" "-lasound" "-ljack")
 endif()
 
 if (${CMAKE_SYSTEM_NAME} MATCHES "Darwin")

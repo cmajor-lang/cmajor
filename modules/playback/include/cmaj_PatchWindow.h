@@ -109,6 +109,14 @@ private:
         if (window != nullptr && player.patch.isPlayable() && view == nullptr)
         {
             view = std::make_unique<cmaj::PatchWebView> (player.patch, extractView (player.patch));
+
+            if (! view->getWebView().loadedOK())
+                std::cerr << "Failed to create a WebView, so the patch's GUI can't be shown"
+                           #if CHOC_LINUX
+                             " (this needs a display, and either libwebkit2gtk-4.1 or libwebkit2gtk-4.0 to be installed)"
+                           #endif
+                          << std::endl;
+
             refreshWindow();
         }
     }

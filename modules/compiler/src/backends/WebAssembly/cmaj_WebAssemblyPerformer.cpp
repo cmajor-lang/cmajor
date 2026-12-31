@@ -497,8 +497,20 @@ initialisePatch();
                     };
 
                     webview = std::make_unique<choc::ui::WebView> (opts);
-                    CMAJ_ASSERT (webview->loadedOK());
+
+                    if (! webview->loadedOK())
+                    {
+                        webview.reset(); // must be deleted on this thread
+                        done();
+                    }
                 });
+
+                if (webview == nullptr)
+                    throw std::runtime_error ("Failed to create a WebView for running the performer"
+                                             #if CHOC_LINUX
+                                              " (this needs a display, and either libwebkit2gtk-4.1 or libwebkit2gtk-4.0 to be installed)"
+                                             #endif
+                                              );
             }
 
             /// Runs f on the message thread and blocks until it has called the `done`
@@ -571,8 +583,17 @@ initialisePatch();
     //==============================================================================
     PerformerInterface* createPerformer (std::shared_ptr<LinkedCode> code)
     {
-        return choc::com::create<PerformerBase<JITInstance>> (code, engine)
-                 .getWithIncrementedRefCount();
+        try
+        {
+            return choc::com::create<PerformerBase<JITInstance>> (code, engine)
+                     .getWithIncrementedRefCount();
+        }
+        catch (const std::runtime_error& e)
+        {
+            std::cerr << e.what() << std::endl;
+        }
+
+        return {};
     }
 
     static void writeToValueWithType (void* destData, const choc::value::Type& destType, const choc::value::ValueView& source)

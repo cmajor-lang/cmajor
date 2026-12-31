@@ -172,6 +172,13 @@ inline void enableWebViewPatchWorker (Patch& p)
             };
 
             webview = std::make_unique<choc::ui::WebView> (opts);
+
+            if (! webview->loadedOK())
+                std::cerr << "Failed to create a WebView, so the patch's javascript worker can't run"
+                           #if CHOC_LINUX
+                             " (this needs a display, and either libwebkit2gtk-4.1 or libwebkit2gtk-4.0 to be installed)"
+                           #endif
+                          << std::endl;
         }
 
         static void consoleLog (const choc::value::ValueView& content, choc::javascript::LoggingLevel level)

@@ -24,7 +24,6 @@ OPTION (BUILD_CMAJ          "Whether to build the command line tool" ON)
 OPTION (BUILD_CMAJ_LIB      "Whether to build the Cmajor shared library" ON)
 OPTION (BUILD_PLUGIN        "Whether to build the plugin" OFF)
 OPTION (BUILD_EXAMPLES      "Whether to build the examples" ON)
-OPTION (WEBKIT2_GTK_VERSION "Which version of webkit to use")
 
 include(3rdParty/dependencies.cmake)
 include(tools/scripts/cmake_warning_flags)
@@ -49,22 +48,6 @@ if (NOT CMAJ_VERSION)
     endif()
 
     message ("Setting CMAJ_VERSION to ${CMAJ_VERSION}")
-endif()
-
-if (${CMAKE_SYSTEM_NAME} MATCHES "Linux")
-    if (NOT WEBKIT2_GTK_VERSION)
-        find_package (PkgConfig REQUIRED)
-
-        pkg_check_modules (package_to_be_found webkit2gtk-4.1 QUIET)
-
-        if(package_to_be_found_FOUND)
-            set (WEBKIT2_GTK_VERSION "webkit2gtk-4.1")
-        else()
-            set (WEBKIT2_GTK_VERSION "webkit2gtk-4.0")
-        endif()
-    endif()
-
-    message ("Using webkit ${WEBKIT2_GTK_VERSION}")
 endif()
 
 if(NOT CMAJ_TARGET_COMPILER)
