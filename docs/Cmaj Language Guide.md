@@ -116,8 +116,9 @@ x = (); // sets all 5 elements of x to 0
 var y = MyStruct(1, "hello", 3); // creates an object of type MyStruct.
 y = ();   // resets all elements of the object to zero or null values
 
-int[] slice = (1, 2, 3); // creates a slice with 3 elements
-slice = ();  // resets the variable to be an empty slice with size 0
+int[3] values = (1, 2, 3);
+int[] slice = values;  // creates a slice referring to values
+slice = ();            // resets the variable to be an empty slice with size 0
 
 float64 i = 123.0;
 i = (); // this syntax works for numeric types too, which can be useful in generic code
@@ -212,6 +213,11 @@ int[4] y;           // these are all zero-initialised
 int[4] y = ();
 var y = int[4]();
 ```
+
+NB: The last two forms use the slice type `int[]`, but because they are initialised with a
+constant aggregate literal, the variable owns a fixed-size array of that many elements instead
+of referring to other storage, so it cannot be re-sized or emptied like a true slice (see
+Arrays vs Slices below).
 
 The size of an array must be a compile-time constant, and arrays cannot be re-sized.
 You can read the size of an array using the `.size` pseudo-property.
@@ -496,7 +502,7 @@ struct MyObject
     float y;
 }
 
-void mangle (int& x, const MyObject& o)
+void mangle (int& x, MyObject& o)
 {
     x = 2;
     o.y = 3.0;
