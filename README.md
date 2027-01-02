@@ -28,7 +28,7 @@ When cloning the Cmajor repository, you need to ensure you have also pulled the 
 
 ### Use of CPM
 
-The pre-built LLVM libraries have been recently moved to using cpm (https://github.com/cpm-cmake/cpm.cmake), and so you can take advantage of this by caching a local copy of the LLVM libraries by configuring the CPM_SOURCE_CACHE environment variable to point to a suitable cache directory. Please read the documentation to find out how to do this.
+The pre-built LLVM libraries and the Boost libraries are pulled in using cpm (https://github.com/cpm-cmake/cpm.cmake), so they are downloaded when you configure the build. You can take advantage of this by caching a local copy of them, by configuring the CPM_SOURCE_CACHE environment variable to point to a suitable cache directory. Please read the documentation to find out how to do this.
 
 We will likely move away from using sub modules and using CPM for our dependencies as this is beneficial to people using worktrees.
 

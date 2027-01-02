@@ -28,7 +28,7 @@
 #include "choc/text/choc_Files.h"
 #include "choc/gui/choc_WebView.h"
 #include "choc/gui/choc_DesktopWindow.h"
-#include "../../../../modules/playback/include/cmaj_AllocationChecker.h"
+#include "../../../../playback/include/cmaj_AllocationChecker.h"
 
 
 namespace cmaj::webassembly

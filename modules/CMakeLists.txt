@@ -406,39 +406,6 @@ function (MAKE_CMAJ_LIBRARY)
             ${LLVM_PATH_ROOT}/include
     )
 
-    target_include_directories(${CMAJ_LIBRARY_NAME}
-        SYSTEM PRIVATE
-            ${CMAJ_MODULE_DIR}/../3rdParty/boost/align/include/
-            ${CMAJ_MODULE_DIR}/../3rdParty/boost/asio/include/
-            ${CMAJ_MODULE_DIR}/../3rdParty/boost/assert/include/
-            ${CMAJ_MODULE_DIR}/../3rdParty/boost/beast/include/
-            ${CMAJ_MODULE_DIR}/../3rdParty/boost/bind/include/
-            ${CMAJ_MODULE_DIR}/../3rdParty/boost/config/include/
-            ${CMAJ_MODULE_DIR}/../3rdParty/boost/core/include/
-            ${CMAJ_MODULE_DIR}/../3rdParty/boost/date_time/include/
-            ${CMAJ_MODULE_DIR}/../3rdParty/boost/endian/include/
-            ${CMAJ_MODULE_DIR}/../3rdParty/boost/intrusive/include/
-            ${CMAJ_MODULE_DIR}/../3rdParty/boost/is_placeholder/include/
-            ${CMAJ_MODULE_DIR}/../3rdParty/boost/io/include/
-            ${CMAJ_MODULE_DIR}/../3rdParty/boost/logic/include/
-            ${CMAJ_MODULE_DIR}/../3rdParty/boost/optional/include/
-            ${CMAJ_MODULE_DIR}/../3rdParty/boost/static_assert/include/
-            ${CMAJ_MODULE_DIR}/../3rdParty/boost/smart_ptr/include/
-            ${CMAJ_MODULE_DIR}/../3rdParty/boost/system/include/
-            ${CMAJ_MODULE_DIR}/../3rdParty/boost/move/include/
-            ${CMAJ_MODULE_DIR}/../3rdParty/boost/mp11/include/
-            ${CMAJ_MODULE_DIR}/../3rdParty/boost/mpl/include/
-            ${CMAJ_MODULE_DIR}/../3rdParty/boost/numeric_conversion/include/
-            ${CMAJ_MODULE_DIR}/../3rdParty/boost/preprocessor/include/
-            ${CMAJ_MODULE_DIR}/../3rdParty/boost/predef/include/
-            ${CMAJ_MODULE_DIR}/../3rdParty/boost/regex/include/
-            ${CMAJ_MODULE_DIR}/../3rdParty/boost/throw_exception/include/
-            ${CMAJ_MODULE_DIR}/../3rdParty/boost/type_traits/include/
-            ${CMAJ_MODULE_DIR}/../3rdParty/boost/utility/include/
-            ${CMAJ_MODULE_DIR}/../3rdParty/boost/winapi/include/
-            ${CMAJ_MODULE_DIR}/../3rdParty/boost/static_string/include/
-    )
-
     target_link_directories (${CMAJ_LIBRARY_NAME}
         PUBLIC
             ${LLVM_PATH_ROOT}/${LLVM_LIBRARY_DIR}
@@ -449,6 +416,7 @@ function (MAKE_CMAJ_LIBRARY)
             ${LLVM_LIBS}
             ${LLVM_EXTRA_LIBS}
             ${CHOC_TARGET}
+            cmaj_boost
     )
 
     if (CMAJ_INCLUDE_SCRIPTING)
